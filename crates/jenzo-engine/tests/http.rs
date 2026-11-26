@@ -1154,3 +1154,63 @@ async fn remote_file_reads_parts_and_continues_where_it_stopped() {
         EngineError::ValidatorMismatch
     );
 }
+
+/// Security regression (SEC-02): redirecting to a different origin (different port/host/scheme)
+/// must never leak session cookies or credentials to the redirect target, even across subsequent
+/// parallel range workers that hit the cached final URL directly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cross_origin_redirect_strips_cookies_and_auth() {
+    init_tracing();
+    let origin_srv = default_server().await;
+    let cdn_srv = default_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let size = 4 * MIB;
+    let target = cdn_srv.url(&format!("/file/cdn.bin?size={size}&seed=99"));
+    let enc: String = url::form_urlencoded::byte_serialize(target.as_bytes()).collect();
+    let mut req = request(
+        &origin_srv.url(&format!("/redirect/1?code=302&to={enc}")),
+        dir.path(),
+        4,
+    );
+    req.cookies = Some("session=super-secret-cookie".into());
+    req.auth = Some(Credentials {
+        username: "alice".into(),
+        password: "secret-password".into(),
+        scheme: AuthScheme::Basic,
+    });
+    req.headers = vec![
+        ("Authorization".into(), "Bearer secret-token".into()),
+        ("X-Api-Key".into(), "secret-api-key".into()),
+    ];
+    let h = engine().start(req, None, vec![]);
+    let done = wait(&h, 60).await.unwrap();
+    assert_eq!(sha256_file(&done.path), expected_sha256(99, size));
+
+    let origin_reqs = origin_srv.stats().requests;
+    assert!(
+        !origin_reqs.is_empty(),
+        "origin should receive initial request"
+    );
+    assert_eq!(
+        origin_reqs[0].cookie.as_deref(),
+        Some("session=super-secret-cookie")
+    );
+    assert!(origin_reqs[0].authorization);
+
+    let cdn_reqs = cdn_srv.stats().requests;
+    assert!(
+        cdn_reqs.len() >= 2,
+        "CDN should serve multiple segmented requests, got {}",
+        cdn_reqs.len()
+    );
+    for r in &cdn_reqs {
+        assert_eq!(
+            r.cookie, None,
+            "cross-origin CDN request leaked Cookie header: {r:?}"
+        );
+        assert!(
+            !r.authorization,
+            "cross-origin CDN request leaked Authorization header: {r:?}"
+        );
+    }
+}

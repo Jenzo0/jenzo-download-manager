@@ -86,7 +86,15 @@ pub(crate) fn build_client(spec: &ClientSpec) -> Result<reqwest::Client, EngineE
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_nodelay(true)
         .tcp_keepalive(Duration::from_secs(30))
-        .redirect(Policy::limited(MAX_REDIRECTS))
+        .redirect(Policy::custom(|attempt| {
+            if attempt.previous().len() >= MAX_REDIRECTS {
+                attempt.error("too many redirects")
+            } else if !matches!(attempt.url().scheme(), "http" | "https") {
+                attempt.error("redirect to unsupported URL scheme")
+            } else {
+                attempt.follow()
+            }
+        }))
         .referer(false)
         .user_agent(spec.user_agent.clone());
     b = match spec.http {

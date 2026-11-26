@@ -4,16 +4,26 @@
 //! publishes `{port, token, pid, version}` in `ipc.json` (owner-only readable on
 //! Unix). The host forwards every browser message as `POST /v1/message`.
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Maximum JSON request body accepted by `/v1/message` (4 MiB).
+const MAX_IPC_BODY_BYTES: usize = 4 * 1024 * 1024;
+/// Sliding window for failed authentication rate limiting.
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(10);
+/// Maximum failed authentication attempts allowed within [`AUTH_FAIL_WINDOW`].
+const MAX_AUTH_FAILURES: usize = 20;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -32,8 +42,10 @@ pub struct IpcInfo {
 
 #[derive(Clone)]
 struct AppState {
+    port: u16,
     token: Arc<String>,
     handler: Arc<dyn IpcHandler>,
+    auth_failures: Arc<Mutex<VecDeque<Instant>>>,
 }
 
 pub struct IpcServer {
@@ -53,12 +65,15 @@ impl IpcServer {
         let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
         let port = listener.local_addr()?.port();
         let state = AppState {
+            port,
             token: Arc::new(token.clone()),
             handler,
+            auth_failures: Arc::new(Mutex::new(VecDeque::new())),
         };
         let app = Router::new()
             .route("/v1/health", get(health))
             .route("/v1/message", post(message))
+            .layer(DefaultBodyLimit::max(MAX_IPC_BODY_BYTES))
             .with_state(state);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
@@ -106,23 +121,57 @@ fn random_token() -> String {
 }
 
 fn write_info(path: &Path, info: &IpcInfo) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    let bytes = serde_json::to_vec_pretty(info)?;
+    crate::secrets::write_private_file(path, &bytes)
+}
+
+/// Rejects cross-origin browser requests (`Origin` header present) and DNS-rebinding attempts
+/// (non-loopback `Host` header).
+fn local_origin_allowed(state: &AppState, headers: &HeaderMap) -> bool {
+    if headers.contains_key(axum::http::header::ORIGIN) {
+        return false;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(info)?)?;
-    #[cfg(unix)]
+    if let Some(host) = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        let h = host.trim().to_ascii_lowercase();
+        let expected_ip = format!("127.0.0.1:{}", state.port);
+        let expected_lh = format!("localhost:{}", state.port);
+        if h != expected_ip && h != expected_lh && h != "127.0.0.1" && h != "localhost" {
+            return false;
+        }
     }
-    std::fs::rename(&tmp, path)
+    true
+}
+
+fn check_rate_limit(state: &AppState) -> bool {
+    let now = Instant::now();
+    let mut q = state.auth_failures.lock();
+    while q
+        .front()
+        .is_some_and(|t| now.saturating_duration_since(*t) > AUTH_FAIL_WINDOW)
+    {
+        q.pop_front();
+    }
+    q.len() < MAX_AUTH_FAILURES
+}
+
+fn record_auth_failure(state: &AppState) {
+    let mut q = state.auth_failures.lock();
+    q.push_back(Instant::now());
 }
 
 async fn health(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<serde_json::Value>) {
+    if !local_origin_allowed(&state, &headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"ok": false, "error": "forbidden"})),
+        );
+    }
     // Health is unauthenticated on purpose (the host polls it while launching the app),
     // but only reveals that Jenzo runs; the version is shown to authenticated callers.
     let authed = authorized(&state, &headers);
@@ -156,7 +205,20 @@ async fn message(
     headers: HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
+    if !local_origin_allowed(&state, &headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"ok": false, "error": "forbidden"})),
+        );
+    }
+    if !check_rate_limit(&state) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({"ok": false, "error": "rate_limited"})),
+        );
+    }
     if !authorized(&state, &headers) {
+        record_auth_failure(&state);
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({"ok": false, "error": "unauthorized"})),
@@ -213,5 +275,58 @@ mod tests {
         assert_eq!(ok["id"], 7);
         drop(server);
         assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    async fn rejects_origin_spoofed_host_and_rate_limits_bad_auth() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ipc.json");
+        let server = IpcServer::start(Arc::new(Echo), &file, "1.0.0")
+            .await
+            .unwrap();
+        let info = server.info.clone();
+        let msg_url = format!("http://127.0.0.1:{}/v1/message", info.port);
+        let health_url = format!("http://127.0.0.1:{}/v1/health", info.port);
+        let client = reqwest::Client::new();
+
+        // Cross-origin request (browser fetch with Origin header) must be rejected.
+        let r_origin = client
+            .post(&msg_url)
+            .bearer_auth(&info.token)
+            .header("Origin", "https://evil.example")
+            .json(&serde_json::json!({"type": "hello"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_origin.status(), 403);
+
+        // DNS rebinding attempt (non-loopback Host header) must be rejected on health too.
+        let r_host = client
+            .get(&health_url)
+            .header("Host", "evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_host.status(), 403);
+
+        // Repeated bad auth attempts trigger rate limiting (429).
+        for _ in 0..MAX_AUTH_FAILURES {
+            let r = client
+                .post(&msg_url)
+                .bearer_auth("wrong-token")
+                .json(&serde_json::json!({"type": "hello"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 401);
+        }
+        let r_limited = client
+            .post(&msg_url)
+            .bearer_auth("wrong-token")
+            .json(&serde_json::json!({"type": "hello"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r_limited.status(), 429);
     }
 }

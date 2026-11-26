@@ -6,6 +6,7 @@
 //! layer over this crate, which keeps all business logic testable headlessly.
 
 pub mod antivirus;
+pub mod archive;
 pub mod categories;
 pub mod clipboard;
 pub mod db;
@@ -20,6 +21,7 @@ pub mod paths;
 pub mod platform;
 mod rt;
 pub mod scheduler;
+pub mod secrets;
 pub mod settings;
 mod zipdir;
 

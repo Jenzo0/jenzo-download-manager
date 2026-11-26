@@ -367,7 +367,7 @@ impl Core {
             item.position = position;
             items.push(item);
         }
-        self.insert_items(items.clone())?;
+        self.insert_items(&mut items)?;
         match mode {
             StartMode::Now => {
                 self.start_items(&items.iter().map(|i| i.id.clone()).collect::<Vec<_>>())
@@ -554,11 +554,9 @@ impl Core {
                         }
                     }
                     p.info.size = probe.size.or(p.info.size);
-                    if let Some(routed) = Self::smart_route_dir(
-                        settings,
-                        &probe.final_url,
-                        p.info.size,
-                    ) {
+                    if let Some(routed) =
+                        Self::smart_route_dir(settings, &probe.final_url, p.info.size)
+                    {
                         p.info.save_dir = routed;
                     }
                     p.info.mime = probe.mime;
@@ -685,7 +683,7 @@ impl Core {
                     self.emit(CoreEvent::Completed(existing.clone()));
                     return Ok(existing);
                 }
-                self.start_items(&[existing.id.clone()]);
+                self.start_items(std::slice::from_ref(&existing.id));
                 return Ok(self.item(&existing.id).unwrap_or(existing));
             }
         }

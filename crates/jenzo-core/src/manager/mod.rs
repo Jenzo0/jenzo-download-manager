@@ -111,6 +111,7 @@ pub(crate) struct State {
 
 pub(crate) struct Inner {
     pub db: Db,
+    pub secrets: crate::secrets::SecretStore,
     pub state: Mutex<State>,
     pub events: broadcast::Sender<CoreEvent>,
     pub engine: jenzo_engine::Engine,
@@ -150,18 +151,56 @@ impl Core {
         std::fs::create_dir_all(&opts.data_dir).context("create data dir")?;
         std::fs::create_dir_all(opts.data_dir.join("logs")).ok();
         let db = Db::open(&opts.data_dir.join("jenzo.db")).context("open database")?;
+        if db.recovered_from_corruption() {
+            tracing::warn!("database integrity check recovered from a corrupt database file");
+        }
         restrict_permissions(&opts.data_dir);
+        let secrets = crate::secrets::SecretStore::open(&opts.data_dir, !opts.ipc);
 
         let mut settings: Settings = db
             .get_setting("settings")?
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let mut settings_dirty = false;
         if db.get_setting("migrated_v1_2_progress")?.is_none() {
             settings.general.show_progress_window = true;
-            if let Ok(json) = serde_json::to_string(&settings) {
-                let _ = db.set_setting("settings", &json);
-            }
+            settings_dirty = true;
             let _ = db.set_setting("migrated_v1_2_progress", "1");
+        }
+        // Migrate any legacy plaintext secrets from SQLite into SecretStore.
+        if !settings.hugging_face.token.is_empty()
+            && settings.hugging_face.token != crate::secrets::REDACTED_SECRET
+        {
+            secrets.set(crate::secrets::KEY_HF_TOKEN, &settings.hugging_face.token);
+            settings_dirty = true;
+        }
+        if !settings.proxy.password.is_empty()
+            && settings.proxy.password != crate::secrets::REDACTED_SECRET
+        {
+            secrets.set(crate::secrets::KEY_PROXY_PASSWORD, &settings.proxy.password);
+            settings_dirty = true;
+        }
+        if settings_dirty && let Ok(json) = serde_json::to_string(&settings.redacted_for_storage())
+        {
+            let _ = db.set_setting("settings", &json);
+        }
+        // Hydrate live runtime settings from SecretStore (never stored plaintext in SQLite).
+        settings.hugging_face.token = secrets
+            .get(crate::secrets::KEY_HF_TOKEN)
+            .unwrap_or_default();
+        settings.proxy.password = secrets
+            .get(crate::secrets::KEY_PROXY_PASSWORD)
+            .unwrap_or_default();
+
+        // Migrate any legacy plaintext grabber secrets out of SQLite.
+        if let Ok(projects) = db.grabber_projects() {
+            for mut p in projects {
+                let sec = crate::secrets::extract_grabber_secrets(&mut p.config);
+                if !sec.is_empty() {
+                    secrets.set_grabber_secrets(&p.id, &sec);
+                    let _ = db.upsert_grabber_project(&p);
+                }
+            }
         }
 
         let mut categories = db.categories()?;
@@ -186,9 +225,23 @@ impl Core {
 
         let mut items: HashMap<String, DownloadItem> = HashMap::new();
         for mut item in db.downloads()? {
+            let mut changed = false;
             // Anything that was running when the app died is resumable from its checkpoint.
             if item.status.is_active() || item.status == Status::Queued {
                 item.status = Status::Paused;
+                changed = true;
+            }
+            // Migrate any legacy plaintext request secrets out of SQLite into SecretStore.
+            if let Some(req) = item.request.as_mut() {
+                let sec = crate::secrets::extract_request_secrets(req);
+                if !sec.is_empty() {
+                    if item.status != Status::Completed {
+                        secrets.set_item_secrets(&item.id, &sec);
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
                 db.upsert_download(&item)?;
             }
             items.insert(item.id.clone(), item);
@@ -227,6 +280,7 @@ impl Core {
         };
         let core = Core(Arc::new(Inner {
             db,
+            secrets,
             state: Mutex::new(state),
             events,
             engine,
@@ -352,7 +406,7 @@ impl Core {
             items,
             categories: st.categories.clone(),
             queues: st.queues.clone(),
-            settings: st.settings.clone(),
+            settings: st.settings.redacted_for_ui(),
             grabber_projects: self.0.db.grabber_projects().unwrap_or_default(),
             data_dir: self.0.data_dir.clone(),
             captures: st.captures.values().map(|c| c.info.clone()).collect(),
@@ -361,6 +415,21 @@ impl Core {
 
     pub fn settings(&self) -> Settings {
         self.0.state.lock().settings.clone()
+    }
+
+    /// Settings with secrets masked for frontend display.
+    pub fn public_settings(&self) -> Settings {
+        self.0.state.lock().settings.redacted_for_ui()
+    }
+
+    /// Active credential store backend name (for diagnostics).
+    pub fn secret_store_backend(&self) -> &'static str {
+        self.0.secrets.backend_name()
+    }
+
+    /// True if `SecretStore` holds credentials/cookies for download `id` (never exposes values).
+    pub fn item_has_secrets(&self, id: &str) -> bool {
+        self.0.secrets.get_item_secrets(id).is_some()
     }
 
     /// Number of running jobs.
@@ -372,22 +441,75 @@ impl Core {
         self.0.state.lock().items.get(id).cloned()
     }
 
+    /// Strips any plaintext secrets from `item.request` and merges them into [`SecretStore`].
+    fn sanitize_item_for_storage(&self, item: &mut DownloadItem) {
+        let Some(req) = item.request.as_mut() else {
+            return;
+        };
+        let extracted = crate::secrets::extract_request_secrets(req);
+        if extracted.is_empty() {
+            return;
+        }
+        let mut merged = self
+            .0
+            .secrets
+            .get_item_secrets(&item.id)
+            .unwrap_or_default();
+        if extracted.auth_password.is_some() {
+            merged.auth_password = extracted.auth_password;
+        }
+        if extracted.proxy_password.is_some() {
+            merged.proxy_password = extracted.proxy_password;
+        }
+        if extracted.cookies.is_some() {
+            merged.cookies = extracted.cookies;
+        }
+        if !extracted.sensitive_headers.is_empty() {
+            merged.sensitive_headers = extracted.sensitive_headers;
+        }
+        if extracted.video_cookies.is_some() {
+            merged.video_cookies = extracted.video_cookies;
+        }
+        if !extracted.video_headers.is_empty() {
+            merged.video_headers = extracted.video_headers;
+        }
+        self.0.secrets.set_item_secrets(&item.id, &merged);
+    }
+
     // ----- settings -----------------------------------------------------------------------
 
     pub fn update_settings(&self, patch: &serde_json::Value) -> Result<Settings> {
         let settings = {
             let mut st = self.0.state.lock();
+            let prev_hf = st.settings.hugging_face.token.clone();
+            let prev_proxy = st.settings.proxy.password.clone();
             let mut s = st.settings.clone();
             s.apply_patch(patch).context("invalid settings")?;
+            if s.hugging_face.token == crate::secrets::REDACTED_SECRET {
+                s.hugging_face.token = prev_hf;
+            } else if s.hugging_face.token != prev_hf {
+                self.0
+                    .secrets
+                    .set(crate::secrets::KEY_HF_TOKEN, &s.hugging_face.token);
+            }
+            if s.proxy.password == crate::secrets::REDACTED_SECRET {
+                s.proxy.password = prev_proxy;
+            } else if s.proxy.password != prev_proxy {
+                self.0
+                    .secrets
+                    .set(crate::secrets::KEY_PROXY_PASSWORD, &s.proxy.password);
+            }
             st.settings = s.clone();
             s
         };
-        self.0
-            .db
-            .set_setting("settings", &serde_json::to_string(&settings)?)?;
+        self.0.db.set_setting(
+            "settings",
+            &serde_json::to_string(&settings.redacted_for_storage())?,
+        )?;
         self.apply_runtime_settings();
-        self.emit(CoreEvent::SettingsChanged(Box::new(settings.clone())));
-        Ok(settings)
+        let ui_settings = settings.redacted_for_ui();
+        self.emit(CoreEvent::SettingsChanged(Box::new(ui_settings.clone())));
+        Ok(ui_settings)
     }
 
     pub fn replace_settings(&self, settings: Settings) -> Result<Settings> {
@@ -434,6 +556,7 @@ impl Core {
             let mut st = self.0.state.lock();
             let item = st.items.get_mut(id)?;
             let r = f(item);
+            self.sanitize_item_for_storage(item);
             (r, item.clone())
         };
         if let Err(e) = self.0.db.upsert_download(&item) {
@@ -443,18 +566,21 @@ impl Core {
         Some(r)
     }
 
-    pub(crate) fn insert_items(&self, new_items: Vec<DownloadItem>) -> Result<()> {
+    pub(crate) fn insert_items(&self, new_items: &mut [DownloadItem]) -> Result<()> {
         if new_items.is_empty() {
             return Ok(());
         }
-        self.0.db.upsert_downloads(&new_items)?;
+        for item in new_items.iter_mut() {
+            self.sanitize_item_for_storage(item);
+        }
+        self.0.db.upsert_downloads(new_items)?;
         {
             let mut st = self.0.state.lock();
-            for item in &new_items {
+            for item in new_items.iter() {
                 st.items.insert(item.id.clone(), item.clone());
             }
         }
-        self.emit(CoreEvent::ItemsAdded(new_items));
+        self.emit(CoreEvent::ItemsAdded(new_items.to_vec()));
         Ok(())
     }
 
@@ -524,11 +650,12 @@ impl Core {
                     jobs::set_request_url(item, &url);
                 }
                 if patch.username.is_some() || patch.password.is_some() {
-                    jobs::set_request_auth(
-                        item,
-                        patch.username.unwrap_or_default(),
-                        patch.password.unwrap_or_default(),
-                    );
+                    let user = patch.username.unwrap_or_default();
+                    let pass = patch.password.unwrap_or_default();
+                    if user.is_empty() {
+                        self.0.secrets.delete_item_secrets(id);
+                    }
+                    jobs::set_request_auth(item, user, pass);
                 }
                 item.clone()
             })
@@ -735,6 +862,7 @@ impl Core {
                 });
             } else {
                 self.0.state.lock().items.remove(id);
+                self.0.secrets.delete_item_secrets(id);
                 self.0.db.delete_download(id)?;
                 removed.push(id.clone());
             }
@@ -804,9 +932,7 @@ impl Core {
         let (torrent_meta, torrent_progress, trackers) = if item.kind == ItemKind::Torrent {
             let hash = jobs::torrent_hash(&item);
             let t_eng = self.0.torrent.get();
-            let meta = hash
-                .as_deref()
-                .and_then(|h| t_eng.and_then(|t| t.meta(h)));
+            let meta = hash.as_deref().and_then(|h| t_eng.and_then(|t| t.meta(h)));
             let prog = hash
                 .as_deref()
                 .and_then(|h| t_eng.and_then(|t| t.progress(h)));
@@ -985,6 +1111,7 @@ impl Core {
                         i.status = Status::Completed;
                         i.error = None;
                         // Browser cookies and passwords were only needed to fetch the file.
+                        self.0.secrets.delete_item_secrets(&id);
                         forget_credentials(i);
                         #[cfg(unix)]
                         if i.kind == ItemKind::Video {
@@ -1136,9 +1263,11 @@ impl Core {
             if item.url.to_ascii_lowercase().starts_with("magnet:") {
                 let mut new_url = item.url.clone();
                 for &tr in Self::PUBLIC_TRACKERS {
-                    let encoded: String =
-                        percent_encoding::utf8_percent_encode(tr, percent_encoding::NON_ALPHANUMERIC)
-                            .to_string();
+                    let encoded: String = percent_encoding::utf8_percent_encode(
+                        tr,
+                        percent_encoding::NON_ALPHANUMERIC,
+                    )
+                    .to_string();
                     if !new_url.contains(tr) && !new_url.contains(&encoded) {
                         new_url.push_str("&tr=");
                         new_url.push_str(&encoded);
@@ -1163,15 +1292,9 @@ impl Core {
         Ok(if added > 0 { added } else { existing.len() })
     }
 
-    /// Check whether a path is a supported archive for extraction.
+    /// Check whether a path is a supported archive for safe pure-Rust extraction.
     pub fn is_archive_path(path: &Path) -> bool {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        [".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".7z"]
-            .iter()
-            .any(|ext| name.ends_with(ext))
+        crate::archive::is_supported_archive(path)
     }
 
     /// Compute SHA-256 hex digest of a file on disk.
@@ -1194,58 +1317,10 @@ impl Core {
         Ok(hex::encode(hasher.finalize()))
     }
 
-    /// Extract a `.zip`, `.tar*`, or `.7z` archive into `dest_dir` (or a sibling folder named after the archive).
+    /// Extract a supported archive safely using pure-Rust extractors (no external `tar`
+    /// binary, protected against Zip Slip, symlinks, and decompression bombs).
     pub fn extract_archive_file(path: &Path, dest_dir: Option<PathBuf>) -> Result<PathBuf> {
-        if !path.is_file() {
-            return Err(anyhow!("The archive file isn’t there any more"));
-        }
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Extracted".into());
-        let stem = stem.trim_end_matches(".tar").to_string();
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        let out_dir = dest_dir.unwrap_or_else(|| parent.join(sanitize_name(&stem)));
-        std::fs::create_dir_all(&out_dir)?;
-
-        let lower = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        if lower.ends_with(".zip") {
-            let file = std::fs::File::open(path)?;
-            let mut archive = zip::ZipArchive::new(file).context("could not read ZIP archive")?;
-            for i in 0..archive.len() {
-                let mut entry = archive.by_index(i)?;
-                let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
-                    continue;
-                };
-                let target = out_dir.join(rel);
-                if entry.is_dir() {
-                    std::fs::create_dir_all(&target)?;
-                } else {
-                    if let Some(p) = target.parent() {
-                        std::fs::create_dir_all(p)?;
-                    }
-                    let mut out_file = std::fs::File::create(&target)?;
-                    std::io::copy(&mut entry, &mut out_file)?;
-                }
-            }
-            return Ok(out_dir);
-        }
-
-        // For .tar, .tar.gz, .tgz, .7z, use system tar.exe (built into Windows 10/11, macOS, Linux).
-        let status = std::process::Command::new("tar")
-            .arg("-xf")
-            .arg(path)
-            .arg("-C")
-            .arg(&out_dir)
-            .status()
-            .context("could not run system tar extractor")?;
-        if !status.success() {
-            return Err(anyhow!("Archive extraction failed (exit code {:?})", status.code()));
-        }
-        Ok(out_dir)
+        crate::archive::extract_safe(path, dest_dir)
     }
 
     fn start_clipboard_monitor(&self) {
@@ -1332,8 +1407,11 @@ impl Core {
         }
         self.0.ipc.lock().take();
         platform::set_keep_awake(false);
-        // Fold the write-ahead log back into jenzo.db so the file on disk is complete.
+        // Fold the write-ahead log back into jenzo.db and keep a rotating backup.
         self.0.db.checkpoint();
+        if let Err(e) = self.0.db.backup_to(&self.0.data_dir.join("backups")) {
+            tracing::warn!("database backup failed: {e}");
+        }
     }
 
     // ----- import / export -----------------------------------------------------------------------
@@ -1400,25 +1478,43 @@ impl Core {
     }
 
     pub fn export_settings(&self) -> Result<String> {
-        Ok(serde_json::to_string_pretty(&self.settings())?)
+        Ok(serde_json::to_string_pretty(
+            &self.settings().redacted_for_storage(),
+        )?)
     }
 
     pub fn import_settings(&self, text: &str) -> Result<Settings> {
-        let s: Settings = serde_json::from_str(text).context("not a Jenzo settings file")?;
+        let mut s: Settings = serde_json::from_str(text).context("not a Jenzo settings file")?;
+        let stripped = s.sanitize_imported();
+        if !stripped.is_empty() {
+            tracing::warn!(
+                fields = ?stripped,
+                "stripped executable paths from imported settings for security"
+            );
+        }
+        // Preserve already-stored secrets when an exported (redacted) settings file is imported.
+        if s.hugging_face.token.is_empty() && self.0.secrets.has(crate::secrets::KEY_HF_TOKEN) {
+            s.hugging_face.token = crate::secrets::REDACTED_SECRET.to_string();
+        }
+        if s.proxy.password.is_empty() && self.0.secrets.has(crate::secrets::KEY_PROXY_PASSWORD) {
+            s.proxy.password = crate::secrets::REDACTED_SECRET.to_string();
+        }
         self.replace_settings(s)
     }
 
-    /// Zip logs, settings (without proxy password) and a redacted item summary.
+    /// Zip logs, settings (without secrets) and a redacted item summary.
     pub fn export_diagnostics(&self, target: &Path) -> Result<()> {
         use std::io::Write;
         let file = std::fs::File::create(target)?;
         let mut zip = zip::ZipWriter::new(file);
         let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
-        let mut settings = self.settings();
-        settings.proxy.password = String::new();
-        if !settings.hugging_face.token.is_empty() {
+        let mut settings = self.settings().redacted_for_storage();
+        if self.0.secrets.has(crate::secrets::KEY_HF_TOKEN) {
             settings.hugging_face.token = "(set)".into();
+        }
+        if self.0.secrets.has(crate::secrets::KEY_PROXY_PASSWORD) {
+            settings.proxy.password = "(set)".into();
         }
         zip.start_file("settings.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&settings)?.as_bytes())?;
@@ -1438,6 +1534,8 @@ impl Core {
         let mut info = serde_json::json!({
             "version": crate::APP_VERSION, "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
             "ipcPort": self.ipc_port(),
+            "secretStore": self.0.secrets.backend_name(),
+            "dbRecoveredFromCorruption": self.0.db.recovered_from_corruption(),
         });
         if let Some(session) = crate::platform::desktop_session() {
             info["desktop"] = session;
@@ -1497,36 +1595,33 @@ fn remove_item_files(item: &DownloadItem) {
 /// What was running before a restart for an update (see [`Core::shutdown_for_restart`]).
 const RESUME_FILE: &str = "resume-after-restart.json";
 
-/// Data folder 0700 and database files 0600 (they hold download history and settings).
+/// Owner-only permissions on the data folder and database files (Unix 0700/0600 + Windows DACL).
 fn restrict_permissions(data_dir: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(data_dir, std::fs::Permissions::from_mode(0o700));
-        for f in ["jenzo.db", "jenzo.db-wal", "jenzo.db-shm", "settings.json"] {
-            let p = data_dir.join(f);
-            if p.exists() {
-                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
-            }
+    let _ = crate::secrets::restrict_owner_only(data_dir, true);
+    for f in [
+        "jenzo.db",
+        "jenzo.db-wal",
+        "jenzo.db-shm",
+        "settings.json",
+        "vault.dpapi",
+        "ipc.json",
+    ] {
+        let p = data_dir.join(f);
+        if p.exists() {
+            let _ = crate::secrets::restrict_owner_only(&p, false);
         }
     }
-    #[cfg(not(unix))]
-    let _ = data_dir;
 }
 
-/// Drops session cookies, passwords and auth headers from a finished item's saved request.
+/// Drops session cookies, passwords and sensitive headers from a finished item's saved request.
 fn forget_credentials(item: &mut DownloadItem) {
-    let Some(req) = item.request.as_mut().and_then(|r| r.as_object_mut()) else {
+    let Some(req) = item.request.as_mut() else {
         return;
     };
-    for key in ["cookies", "auth"] {
-        req.remove(key);
-    }
-    if let Some(headers) = req.get_mut("headers").and_then(|h| h.as_array_mut()) {
-        headers.retain(|h| {
-            let name = h.get(0).and_then(|n| n.as_str()).unwrap_or_default();
-            !name.eq_ignore_ascii_case("cookie") && !name.eq_ignore_ascii_case("authorization")
-        });
+    let _ = crate::secrets::extract_request_secrets(req);
+    if let Some(obj) = req.as_object_mut() {
+        obj.remove("auth");
+        obj.remove("cookies");
     }
 }
 

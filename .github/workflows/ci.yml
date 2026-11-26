@@ -28,8 +28,11 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: Rust formatting check
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
       - name: Linux system packages
         if: runner.os == 'Linux'
         run: |
@@ -63,3 +66,22 @@ jobs:
         run: |
           npm run typecheck --prefix extension
           npm test --prefix extension
+
+  security-audit:
+    name: Supply-Chain Security Audit
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --all-features
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Frontend & extension dependency audit
+        run: |
+          npm audit --prefix app --omit=dev --audit-level=high
+          npm audit --prefix extension --omit=dev --audit-level=high

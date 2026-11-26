@@ -32,7 +32,7 @@
 
 **Jenzo Download Manager (`JDM`)** is a next-generation, open-source desktop download suite engineered from the ground up in **Rust** (`tokio`, `reqwest`, `rustls`, `librqbit`, `rusqlite`) paired with a GPU-accelerated **Liquid Glass & Neon** interface powered by **Tauri v2** and **React 19**.
 
-Unlike legacy download managers that freeze while stitching multi-gigabyte temporary parts at 99%, or heavyweight Electron/Java clients that consume 600+ MB of RAM in the background, **JDM** writes segments directly into their final disk offsets (`SetFileValidData` / NTFS sparse pre-allocation) and integrates two dedicated workspaces in a single ~15 MB native binary:
+Unlike legacy download managers that freeze while stitching multi-gigabyte temporary parts at 99%, or heavyweight Electron/Java clients that consume 600+ MB of RAM in the background, **JDM** writes segments directly into their final disk offsets (NTFS `FSCTL_SET_SPARSE` / Linux `fallocate` + positioned writes) and integrates two dedicated workspaces in a single ~15 MB native binary:
 
 1. **🚀 `JDM` Mode (Direct, Video, Streams & AI Models):** Splits files across up to **32 concurrent HTTP/HTTPS/FTP connections** with **Dynamic Work-Stealing Segmentation**, captures **8K/HDR videos & audio** from 1,800+ sites (`yt-dlp` + `ffmpeg` + `deno`), slices video chapters/time-ranges before downloading, inspects remote `.zip` archives without downloading them, and pulls **GGUF / Safetensors AI models** directly from Hugging Face.
 2. **🧲 `JTM` Mode (Jenzo Torrent Manager):** A full-featured BitTorrent & Magnet engine powered by `librqbit` with DHT, Peer Exchange (PEX), selective multi-file downloading with per-file progress bars, a **One-Click Tracker Booster** (injecting 20 curated high-speed public trackers), configurable seed ratio & upload speed limits, and **Watch Live** sequential media playback while downloading.
@@ -173,31 +173,31 @@ JDM integrates natively with **Google Chrome, Microsoft Edge, Brave, Opera, Viva
 
 Why is **Jenzo Download Manager (`JDM` & `JTM`)** significantly faster and lighter than traditional download managers and BitTorrent clients?
 
-### 1. Direct Download Speed Benchmark (`JDM` vs. `Browser`, `curl`, `aria2c`, `IDM`, `JDownloader 2`)
-Tested on Windows 11 (16 logical CPUs, 64 GB RAM, NVMe PCIe 4.0 SSD), with every completed file verified by `SHA-256` ([full benchmark methodology](docs/benchmarks.md)):
+### 1. Direct Download Speed Benchmark (`JDM` vs. `curl` & `aria2c`)
+Reproducibly measured on Windows 11 (16 logical CPUs, 61 GB RAM, NVMe SSD; ~200 Mbit/s internet line), with every completed file verified by `SHA-256` ([full benchmark methodology & script](docs/benchmarks.md)). Closed-source tools such as IDM are intentionally omitted from the timed table because they cannot run inside the same scripted harness.
 
-| Benchmark Scenario | Chrome / Edge (1 conn) | `curl` (1 conn) | `aria2c -x16 -s16` | `IDM` (16 conns) | **Jenzo (`JDM` 16–32 conns)** |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **A · 1 GiB from CDN throttling each connection to 4 MiB/s** | `4.0 MiB/s` (256s) | `4.0 MiB/s` (256s) | `61.0 MiB/s` (16.8s) | `~59.5 MiB/s` (+ stitch lag) | **⚡ `60.9 MiB/s` (16.8s, 0s stitch)** |
-| **B · 2 GiB High-Speed Local / LAN / Fiber (Unthrottled)** | `410 MiB/s` | `671.5 MiB/s` | `323.5 MiB/s` | `~520 MiB/s` (disk copy bottleneck) | **🚀 `1,029.1 MiB/s` (1.99s — Zero-Copy)** |
-| **C · 256 MiB Server Capped at 4 Connections (`HTTP 503` beyond 4)** | `2.0 MiB/s` | `2.0 MiB/s` | `8.0 MiB/s` | `8.0 MiB/s` | **⚡ `8.0 MiB/s` (Auto-adapts to 4 conns)** |
-| **D · Unstable Server (2% packet/stream drop per chunk)** | ✘ Failed | ✘ Failed | ✘ Aborted (`exit 1`) | ⚠️ Stalls on tail | **✅ `37.7 MiB/s` (100% Completed)** |
-| **E · End-of-Download File Assembly Time (20 GiB File)** | `0 s` | `0 s` | `0 s` | ❌ `18–45 s` (99% "Building file..." freeze) | **⚡ `0.00 s` (Instant — Direct Offset Writes)** |
+| Benchmark Scenario | `curl` (1 conn) | `aria2c` (`-x16 -s16` / `-x8 -s8`) | **Jenzo (`JDM` 8–16 conns)** |
+| :--- | :---: | :---: | :---: |
+| **A · 1 GiB Localhost (throttled to 4 MiB/s per conn)** | `4.0 MiB/s` (256.06 s) | `61.0 MiB/s` (16.79 s) | **⚡ `60.9 MiB/s` (16.82 s, 0 s stitch)** |
+| **B · 2 GiB Unthrottled Localhost (disk/engine efficiency)** | `671.5 MiB/s` (3.05 s) | `323.5 MiB/s` (6.33 s) | **🚀 `1,029.1 MiB/s` (1.99 s — Positioned Sparse Writes)** |
+| **C · 256 MiB Localhost Capped at 4 Conns (`HTTP 503` beyond 4)** | `2.0 MiB/s` (128.05 s) | `8.0 MiB/s` (32.11 s) | **⚡ `8.0 MiB/s` (32.14 s — Auto-adapts to 4 conns)** |
+| **D · 256 MiB Unstable Localhost (2% chunk drop probability)** | — | ✘ Aborted (`exit 1`) | **✅ `37.7 MiB/s` (6.79 s, 100% SHA-256 verified)** |
+| **E · 756 MiB Real Internet (`cdimage.debian.org`, 200 Mbit/s line)** | `25.9 MiB/s` (29.17 s) | `25.2 MiB/s` (30.00 s) | **✅ `25.1 MiB/s` (30.07 s — Line-rate saturated)** |
 
 ---
 
-### 2. BitTorrent & Architectural Comparison (`JDM / JTM` vs. `IDM`, `FDM`, `qBittorrent`, `µTorrent`, `JDownloader 2`)
+### 2. BitTorrent & Architectural Comparison (`JDM / JTM` vs. `IDM`, `FDM`, `qBittorrent`, `JDownloader 2`)
 
-| Metric / Capability | **Jenzo (`JDM` + `JTM` v1.6.1)** | **IDM (Internet Download Manager)** | **qBittorrent** | **Free Download Manager (FDM)** | **JDownloader 2** |
+| Metric / Capability | **Jenzo (`JDM` + `JTM`)** | **IDM (Internet Download Manager)** | **qBittorrent** | **Free Download Manager (FDM)** | **JDownloader 2** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Core Architecture** | **Rust (`tokio` + `librqbit`) + Tauri v2** | Legacy Win32 C++ | C++ (`libtorrent` + Qt) | C++ / Qt | Java (JVM) |
+| **Core Architecture** | **Rust (`tokio` + `librqbit`) + Tauri v2** | Win32 C++ | C++ (`libtorrent` + Qt) | C++ / Qt | Java (JVM) |
 | **License & Cost** | **Free & Open Source (MIT)** | Paid (\$24.95) / Proprietary | Free (GPL) | Free / Proprietary | Free (Adware in some installers) |
-| **Idle RAM Footprint** | **~20–45 MB (WebView freed after 60s in Tray)** | ~35 MB | ~90–140 MB | ~110–180 MB | ❌ **450–900+ MB (JVM)** |
+| **Idle RAM Footprint** | **~20–45 MB (WebView freed after 60s in Tray)** | ~35 MB | ~90–140 MB | ~110–180 MB | ~450–900+ MB (JVM) |
 | **Installer / Portable Size** | **~12.5 MB Setup / ~17.0 MB Portable** | ~11 MB | ~38 MB | ~45 MB | ~85+ MB |
 | **Max Parallel Connections** | **Up to 32 (Dynamic Work-Stealing)** | Up to 32 | N/A (Torrent only) | Up to 10–16 | Up to 20 |
-| **Zero-Copy Disk Writing** | **✅ Yes (Instant completion at 100%)** | ❌ No (Stitches temp files at 99%) | ✅ Yes | ✅ Yes | ✅ Yes |
+| **Direct Positioned Disk Writes** | **✅ Yes (0 s post-download stitch)** | ❌ No (Merges temp chunks at 99%) | ✅ Yes | ✅ Yes | ✅ Yes |
 | **Built-in BitTorrent (`JTM`)** | **✅ Yes (`librqbit` + 1-Click Tracker Booster)** | ❌ **None (No Torrent Support)** | ✅ Yes | ✅ Yes | ❌ No |
-| **8K Video & Audio Grabber** | **✅ Yes (1,800+ sites + Time/Chapter Slicer)** | ⚠️ Basic HTTP/HLS only (breaks on YouTube) | ❌ None | ⚠️ Basic | ✅ Yes |
+| **8K Video & Audio Grabber** | **✅ Yes (1,800+ sites + Time/Chapter Slicer)** | ⚠️ Basic HTTP/HLS only | ❌ None | ⚠️ Basic | ✅ Yes |
 | **Remote `.ZIP` File Preview** | **✅ Yes (Download 1 file from remote ZIP)** | ❌ No | ❌ No | ⚠️ Partial | ❌ No |
 | **Hugging Face AI Models** | **✅ Native GGUF Picker + LM Studio Routing** | ❌ No | ❌ No | ❌ No | ❌ No |
 | **Built-in Media Converter** | **✅ Convert & Shrink (Discord/Email/WhatsApp)** | ❌ No | ❌ No | ❌ No | ❌ No |
@@ -221,8 +221,8 @@ flowchart LR
         VID["jenzo-video<br/>(yt-dlp + ffmpeg + Time Slicer)"]
         TOR["jenzo-torrent (JTM)<br/>(librqbit + DHT/PEX + Tracker Booster)"]
     end
-    subgraph Storage["Zero-Copy Disk I/O"]
-        DISK["Direct Offset File Writer<br/>(Sparse NTFS / Pre-allocated — 0s Stitch)"]
+    subgraph Storage["Direct Positioned Disk I/O"]
+        DISK["Direct Offset File Writer<br/>(Sparse NTFS / fallocate — 0s Stitch)"]
     end
 
     EXT --> NH --> MGR
@@ -233,8 +233,8 @@ flowchart LR
 
 1. **Dynamic Work-Stealing Segmentation (`jenzo-engine`):**
    Traditional downloaders divide a file into $N$ static chunks at the start; if one TCP socket hits a congested route, the entire download waits on that single slow tail. In **JDM**, the moment any worker finishes its segment, it inspects all active workers, finds the largest remaining byte range, and **steals the second half of it** via a new `Range: bytes=start-end` request—keeping all 32 connections saturated until the very last millisecond.
-2. **Zero-Copy Direct Disk Writes (No 99% Freeze):**
-   IDM downloads each connection into a separate temporary file on disk and then copies/appends gigabytes of data together at 99%, freezing disk I/O for up to a minute on large archives. **JDM** pre-allocates the target `.jenzopart` file (using sparse allocation on NTFS) and writes each worker's buffer directly to its exact byte offset (`seek_write`), renaming the file in `< 1 ms` upon completion.
+2. **Direct Positioned Disk Writes (No 99% Freeze):**
+   Legacy managers download each connection into a separate temporary file on disk and then copy/append gigabytes of data together at 99%, freezing disk I/O on large archives. **JDM** pre-allocates the target `.jenzopart` file (using NTFS sparse allocation / Linux `fallocate`) and writes each worker's buffer directly to its exact byte offset (`seek_write` / `write_all_at`), renaming the file in `< 1 ms` upon completion.
 3. **Adaptive Per-Host Backoff & `If-Range` Crash Safety:**
    If a server returns `429 Too Many Requests` or `503 Service Unavailable` when opening extra connections, JDM gracefully scales back the connection count for that host without failing the download. Progress metadata is checkpointed to SQLite WAL only *after* file buffers are flushed to disk, and resumes are validated with `ETag` / `Last-Modified` (`If-Range`).
 4. **High-Velocity Rust BitTorrent (`jenzo-torrent` / `JTM`):**
@@ -286,7 +286,7 @@ Verify any file against `SHA256SUMS.txt` on the release page.
 ## 🛠 Build from Source
 
 ### Prerequisites
-- **Rust** stable toolchain (`1.85+`) and **Node.js** `20+` with `npm`
+- **Rust** stable toolchain (`1.88+`, Edition 2024) and **Node.js** `20+` with `npm`
 - **Windows:** Visual Studio C++ Build Tools (MSVC) + WebView2 Runtime
 - **Linux:** `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev`
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`)

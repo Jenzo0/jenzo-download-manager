@@ -31,8 +31,12 @@ pub struct IpcInfo {
     pub version: String,
 }
 
-/// Reads and parses `ipc.json`; `None` if missing or invalid.
+/// Reads and parses `ipc.json`; `None` if missing, invalid, or a symlink/reparse point.
 pub fn read_ipc(path: &Path) -> Option<IpcInfo> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() || meta.len() > 64 * 1024 {
+        return None;
+    }
     let bytes = fs::read(path).ok()?;
     let info: IpcInfo = serde_json::from_slice(&bytes).ok()?;
     (info.port != 0 && !info.token.is_empty()).then_some(info)

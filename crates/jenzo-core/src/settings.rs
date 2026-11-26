@@ -30,7 +30,7 @@ pub struct Settings {
 }
 
 /// Downloading models from Hugging Face (see `crate::huggingface`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HuggingFace {
     /// The server: "" = `HF_ENDPOINT` if it is set, else huggingface.co. Otherwise a URL like
@@ -41,6 +41,23 @@ pub struct HuggingFace {
     pub token: String,
     /// Where models go, each in `<owner>/<name>` below it ("" = `Models` in the download folder).
     pub folder: String,
+}
+
+impl std::fmt::Debug for HuggingFace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HuggingFace")
+            .field("endpoint", &self.endpoint)
+            .field(
+                "token",
+                &(if self.token.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                }),
+            )
+            .field("folder", &self.folder)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -291,7 +308,7 @@ pub enum ProxyMode {
     Socks5,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Proxy {
     pub mode: ProxyMode,
@@ -301,6 +318,25 @@ pub struct Proxy {
     pub password: String,
     /// Hosts that bypass the proxy (wildcards allowed).
     pub bypass: Vec<String>,
+}
+
+impl std::fmt::Debug for Proxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Proxy")
+            .field("mode", &self.mode)
+            .field("address", &self.address)
+            .field("username", &self.username)
+            .field(
+                "password",
+                &(if self.password.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                }),
+            )
+            .field("bypass", &self.bypass)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -522,6 +558,61 @@ impl Settings {
         merge_json(&mut current, patch);
         *self = serde_json::from_value(current)?;
         Ok(())
+    }
+
+    /// Copy safe to persist in SQLite or export to a settings file: all secrets are cleared
+    /// (they live exclusively in [`crate::secrets::SecretStore`]).
+    pub fn redacted_for_storage(&self) -> Settings {
+        let mut s = self.clone();
+        s.hugging_face.token.clear();
+        s.proxy.password.clear();
+        s
+    }
+
+    /// Copy safe to send to the frontend WebView: secrets are replaced with the fixed mask
+    /// sentinel (`••••••••`) when configured, or empty when unset.
+    pub fn redacted_for_ui(&self) -> Settings {
+        let mut s = self.clone();
+        if !s.hugging_face.token.is_empty() {
+            s.hugging_face.token = crate::secrets::REDACTED_SECRET.to_string();
+        }
+        if !s.proxy.password.is_empty() {
+            s.proxy.password = crate::secrets::REDACTED_SECRET.to_string();
+        }
+        s
+    }
+
+    /// Strips untrusted executable paths from an imported settings JSON file so a shared
+    /// settings backup cannot trigger arbitrary command execution (SEC-04).
+    pub fn sanitize_imported(&mut self) -> Vec<&'static str> {
+        let mut stripped = Vec::new();
+        if matches!(self.antivirus.kind, AntivirusKind::Custom)
+            || !self.antivirus.command.trim().is_empty()
+            || !self.antivirus.args.trim().is_empty()
+        {
+            if matches!(self.antivirus.kind, AntivirusKind::Custom) {
+                self.antivirus.kind = AntivirusKind::Auto;
+                self.antivirus.enabled = false;
+            }
+            self.antivirus.command.clear();
+            self.antivirus.args.clear();
+            stripped.push("antivirus.customCommand");
+        }
+        if !self.video.ytdlp_path.trim().is_empty() {
+            self.video.ytdlp_path.clear();
+            stripped.push("video.ytdlpPath");
+        }
+        if !self.video.ffmpeg_path.trim().is_empty() {
+            self.video.ffmpeg_path.clear();
+            stripped.push("video.ffmpegPath");
+        }
+        if self.hugging_face.token == crate::secrets::REDACTED_SECRET {
+            self.hugging_face.token.clear();
+        }
+        if self.proxy.password == crate::secrets::REDACTED_SECRET {
+            self.proxy.password.clear();
+        }
+        stripped
     }
 }
 

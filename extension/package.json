@@ -1,6 +1,6 @@
 {
   "name": "jenzo-extension",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "author": "Jenzo",
   "private": true,
   "description": "Jenzo Download Manager (JDM) browser integration (Chromium MV3 + Firefox MV3)",

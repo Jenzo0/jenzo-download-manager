@@ -13,16 +13,50 @@ use std::path::{Path, PathBuf};
 
 pub type DbResult<T> = Result<T, rusqlite::Error>;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+/// Maximum number of rotating shutdown backups retained in `<data_dir>/backups/`.
+const MAX_BACKUPS: usize = 3;
 
 pub struct Db {
     conn: Mutex<Connection>,
+    path: Option<PathBuf>,
+    recovered_from_corruption: bool,
 }
 
 impl Db {
     pub fn open(path: &Path) -> DbResult<Self> {
+        match Self::open_checked(path) {
+            Ok(db) => Ok(db),
+            Err(err) if path.exists() => {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %err,
+                    "SQLite database failed integrity check; quarantining and recovering"
+                );
+                quarantine_corrupt_db(path);
+                if let Some(backup) = latest_valid_backup(path) {
+                    tracing::info!(
+                        backup = %backup.display(),
+                        "restoring database from latest verified backup"
+                    );
+                    let _ = std::fs::copy(&backup, path);
+                }
+                let mut db = Self::open_checked(path)?;
+                db.recovered_from_corruption = true;
+                Ok(db)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn open_checked(path: &Path) -> DbResult<Self> {
         let conn = Connection::open(path)?;
-        Self::init(conn)
+        verify_quick_check(&conn)?;
+        Self::init(conn, Some(path.to_path_buf()))
+    }
+
+    pub fn recovered_from_corruption(&self) -> bool {
+        self.recovered_from_corruption
     }
 
     /// Writes the WAL back into the main database file (on shutdown).
@@ -33,11 +67,33 @@ impl Db {
         }
     }
 
-    pub fn open_in_memory() -> DbResult<Self> {
-        Self::init(Connection::open_in_memory()?)
+    /// Creates a consistent online SQLite backup (`VACUUM INTO`) inside `backup_dir` and prunes
+    /// old backups beyond [`MAX_BACKUPS`]. No-op for in-memory databases.
+    pub fn backup_to(&self, backup_dir: &Path) -> DbResult<()> {
+        if self.path.is_none() {
+            return Ok(());
+        }
+        if let Err(e) = std::fs::create_dir_all(backup_dir) {
+            tracing::warn!("create backup dir failed: {e}");
+            return Ok(());
+        }
+        let _ = crate::secrets::restrict_owner_only(backup_dir, true);
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f");
+        let dest = backup_dir.join(format!("jenzo-{stamp}.db"));
+        {
+            let conn = self.conn.lock();
+            conn.execute("VACUUM INTO ?1", params![dest.to_string_lossy()])?;
+        }
+        let _ = crate::secrets::restrict_owner_only(&dest, false);
+        prune_old_backups(backup_dir, MAX_BACKUPS);
+        Ok(())
     }
 
-    fn init(conn: Connection) -> DbResult<Self> {
+    pub fn open_in_memory() -> DbResult<Self> {
+        Self::init(Connection::open_in_memory()?, None)
+    }
+
+    fn init(conn: Connection, path: Option<PathBuf>) -> DbResult<Self> {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
@@ -46,6 +102,8 @@ impl Db {
         )?;
         let db = Self {
             conn: Mutex::new(conn),
+            path,
+            recovered_from_corruption: false,
         };
         db.migrate()?;
         Ok(db)
@@ -65,6 +123,22 @@ impl Db {
             .optional()?
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+
+        // Create a pre-migration backup whenever upgrading an existing on-disk database.
+        if version > 0
+            && version < SCHEMA_VERSION
+            && let Some(p) = &self.path
+        {
+            let bak = p.with_extension(format!("db.bak-v{version}"));
+            if !bak.exists() {
+                if let Err(e) = conn.execute("VACUUM INTO ?1", params![bak.to_string_lossy()]) {
+                    tracing::warn!("pre-migration backup failed: {e}");
+                } else {
+                    let _ = crate::secrets::restrict_owner_only(&bak, false);
+                }
+            }
+        }
+
         if version < 1 {
             conn.execute_batch(
                 "BEGIN;
@@ -92,6 +166,14 @@ impl Db {
                 CREATE TABLE grabber_projects (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL,
                     results TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                COMMIT;",
+            )?;
+        }
+        if version < 2 {
+            conn.execute_batch(
+                "BEGIN;
+                CREATE INDEX IF NOT EXISTS downloads_url ON downloads(url);
+                CREATE INDEX IF NOT EXISTS downloads_trashed_added ON downloads(trashed, added_at DESC);
                 COMMIT;",
             )?;
         }
@@ -406,6 +488,76 @@ fn row_to_item(r: &Row<'_>) -> DbResult<DownloadItem> {
     })
 }
 
+fn verify_quick_check(conn: &Connection) -> DbResult<()> {
+    let res: String = conn.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
+    if res.eq_ignore_ascii_case("ok") {
+        Ok(())
+    } else {
+        Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            Some(format!("PRAGMA quick_check failed: {res}")),
+        ))
+    }
+}
+
+fn quarantine_corrupt_db(path: &Path) {
+    let stamp = chrono::Utc::now().timestamp_millis();
+    let quarantine = path.with_extension(format!("db.corrupt-{stamp}"));
+    let _ = std::fs::rename(path, &quarantine);
+    for suffix in ["-wal", "-shm"] {
+        let mut s = path.as_os_str().to_owned();
+        s.push(suffix);
+        let _ = std::fs::remove_file(PathBuf::from(s));
+    }
+}
+
+fn latest_valid_backup(db_path: &Path) -> Option<PathBuf> {
+    let dir = db_path.parent()?.join("backups");
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("jenzo-") && n.ends_with(".db"))
+        })
+        .collect();
+    entries.sort();
+    entries.reverse();
+    for cand in entries {
+        if let Ok(conn) = Connection::open(&cand)
+            && verify_quick_check(&conn).is_ok()
+        {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+fn prune_old_backups(backup_dir: &Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(backup_dir) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("jenzo-") && n.ends_with(".db"))
+        })
+        .collect();
+    files.sort();
+    if files.len() > keep {
+        for old in &files[..files.len() - keep] {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+}
+
 fn to_json<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "null".into())
 }
@@ -466,5 +618,45 @@ mod tests {
         db.set_setting("k", "v1").unwrap();
         db.set_setting("k", "v2").unwrap();
         assert_eq!(db.get_setting("k").unwrap().as_deref(), Some("v2"));
+    }
+
+    #[test]
+    fn migrates_v1_with_pre_migration_backup_and_recovers_from_corruption() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("jenzo.db");
+        // Seed a legacy v1 schema database.
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO meta(key, value) VALUES ('schema_version', '1');
+                 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO settings(key, value) VALUES ('hello', 'world');
+                 CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, icon TEXT NOT NULL, extensions TEXT NOT NULL, save_dir TEXT, builtin INTEGER NOT NULL, position INTEGER NOT NULL);
+                 CREATE TABLE queues (id TEXT PRIMARY KEY, name TEXT NOT NULL, max_concurrent INTEGER NOT NULL, speed_limit INTEGER NOT NULL, position INTEGER NOT NULL, builtin INTEGER NOT NULL, schedule TEXT NOT NULL, running INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE downloads (id TEXT PRIMARY KEY, kind TEXT NOT NULL, url TEXT NOT NULL, final_url TEXT, file_name TEXT NOT NULL, save_dir TEXT NOT NULL, size INTEGER, downloaded INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT, category TEXT NOT NULL, queue_id TEXT, description TEXT NOT NULL DEFAULT '', referer TEXT, added_at INTEGER NOT NULL, last_try_at INTEGER, finished_at INTEGER, resumable INTEGER, connections INTEGER NOT NULL, speed_limit INTEGER NOT NULL DEFAULT 0, checksum TEXT, trashed INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, mirrors TEXT NOT NULL DEFAULT '[]', grabber_project TEXT, request TEXT, resume TEXT, media TEXT);
+                 CREATE TABLE grabber_projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL, results TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&db_path).unwrap();
+        assert!(!db.recovered_from_corruption());
+        assert_eq!(db.get_setting("hello").unwrap().as_deref(), Some("world"));
+        assert!(
+            dir.path().join("jenzo.db.bak-v1").exists(),
+            "pre-migration v1 backup must be created"
+        );
+        db.backup_to(&dir.path().join("backups")).unwrap();
+        drop(db);
+
+        // Corrupt the database file completely and verify automatic quarantine + backup restore.
+        std::fs::write(&db_path, b"not a valid sqlite database at all!!!").unwrap();
+        let recovered = Db::open(&db_path).unwrap();
+        assert!(recovered.recovered_from_corruption());
+        assert_eq!(
+            recovered.get_setting("hello").unwrap().as_deref(),
+            Some("world"),
+            "must restore from verified backup"
+        );
     }
 }

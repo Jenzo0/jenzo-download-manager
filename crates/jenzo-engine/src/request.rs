@@ -1,10 +1,44 @@
 //! Download requests and their options. All types are serde-serializable so the application
 //! core can persist them.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
+
+fn is_sensitive_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "x-api-key"
+            | "x-auth-token"
+    )
+}
+
+struct RedactedHeaders<'a>(&'a [(String, String)]);
+
+impl fmt::Debug for RedactedHeaders<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut list = f.debug_list();
+        for (k, v) in self.0 {
+            if is_sensitive_header(k) {
+                list.entry(&(k.as_str(), "[REDACTED]"));
+            } else {
+                list.entry(&(k.as_str(), v.as_str()));
+            }
+        }
+        list.finish()
+    }
+}
+
+fn redacted_opt(v: &Option<String>) -> Option<&'static str> {
+    v.as_ref()
+        .map(|s| if s.is_empty() { "" } else { "[REDACTED]" })
+}
 
 /// HTTP method of the download request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -33,7 +67,7 @@ pub enum AuthScheme {
 }
 
 /// User name and password for HTTP/FTP authentication.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credentials {
     /// User name (for NTLM, `DOMAIN\user` is accepted).
     pub username: String,
@@ -44,8 +78,25 @@ pub struct Credentials {
     pub scheme: AuthScheme,
 }
 
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field(
+                "password",
+                &(if self.password.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                }),
+            )
+            .field("scheme", &self.scheme)
+            .finish()
+    }
+}
+
 /// Proxy selection.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProxyConfig {
     /// Direct connection.
@@ -75,6 +126,35 @@ pub enum ProxyConfig {
         #[serde(default)]
         password: Option<String>,
     },
+}
+
+impl fmt::Debug for ProxyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProxyConfig::None => f.write_str("None"),
+            ProxyConfig::System => f.write_str("System"),
+            ProxyConfig::Http {
+                url,
+                username,
+                password,
+            } => f
+                .debug_struct("Http")
+                .field("url", url)
+                .field("username", username)
+                .field("password", &redacted_opt(password))
+                .finish(),
+            ProxyConfig::Socks5 {
+                url,
+                username,
+                password,
+            } => f
+                .debug_struct("Socks5")
+                .field("url", url)
+                .field("username", username)
+                .field("password", &redacted_opt(password))
+                .finish(),
+        }
+    }
 }
 
 /// What to do when the destination file already exists.
@@ -139,7 +219,7 @@ pub struct ExpectedChecksum {
 }
 
 /// A download job description (HTTP(S), FTP(S)).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadRequest {
     /// Primary URL.
     pub url: Url,
@@ -201,6 +281,32 @@ pub struct DownloadRequest {
     pub window: Option<(u64, u64)>,
 }
 
+impl fmt::Debug for DownloadRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DownloadRequest")
+            .field("url", &self.url)
+            .field("mirrors", &self.mirrors)
+            .field("method", &self.method)
+            .field("body", &redacted_opt(&self.body))
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("cookies", &redacted_opt(&self.cookies))
+            .field("referer", &self.referer)
+            .field("user_agent", &self.user_agent)
+            .field("auth", &self.auth)
+            .field("proxy", &self.proxy)
+            .field("destination", &self.destination)
+            .field("connections", &self.connections)
+            .field("http", &self.http)
+            .field("checksum", &self.checksum)
+            .field("speed_limit", &self.speed_limit)
+            .field("max_retries", &self.max_retries)
+            .field("max_request_size", &self.max_request_size)
+            .field("expect_file", &self.expect_file)
+            .field("window", &self.window)
+            .finish()
+    }
+}
+
 impl DownloadRequest {
     /// A `GET` request for `url` saved into `dir` with default options.
     pub fn new(url: Url, dir: impl Into<PathBuf>) -> Self {
@@ -260,7 +366,7 @@ pub enum VariantSelection {
 }
 
 /// An HLS/DASH download job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MediaRequest {
     /// Master/media playlist or MPD URL.
     pub url: Url,
@@ -307,6 +413,26 @@ fn default_true() -> bool {
     true
 }
 
+impl fmt::Debug for MediaRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MediaRequest")
+            .field("url", &self.url)
+            .field("kind", &self.kind)
+            .field("variant", &self.variant)
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("cookies", &redacted_opt(&self.cookies))
+            .field("referer", &self.referer)
+            .field("user_agent", &self.user_agent)
+            .field("proxy", &self.proxy)
+            .field("destination", &self.destination)
+            .field("connections", &self.connections)
+            .field("remux", &self.remux)
+            .field("speed_limit", &self.speed_limit)
+            .field("max_retries", &self.max_retries)
+            .finish()
+    }
+}
+
 impl MediaRequest {
     /// A request for `url` saved into `dir` with default options.
     pub fn new(url: Url, dir: impl Into<PathBuf>) -> Self {
@@ -336,7 +462,7 @@ impl MediaRequest {
 /// probe (one small text fetch) for showing a full quality picker before the user commits
 /// to a download. Each returned variant's `index` is exactly what
 /// [`VariantSelection::Index`] expects in a later [`MediaRequest`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VariantProbeRequest {
     /// Master/media playlist or MPD URL.
     pub url: Url,
@@ -360,9 +486,49 @@ pub struct VariantProbeRequest {
     pub proxy: Option<ProxyConfig>,
 }
 
+impl fmt::Debug for VariantProbeRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VariantProbeRequest")
+            .field("url", &self.url)
+            .field("kind", &self.kind)
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("cookies", &redacted_opt(&self.cookies))
+            .field("referer", &self.referer)
+            .field("user_agent", &self.user_agent)
+            .field("proxy", &self.proxy)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_redacts_secrets() {
+        let mut r = DownloadRequest::new(Url::parse("https://example.com/a.zip").unwrap(), "/tmp");
+        r.auth = Some(Credentials {
+            username: "alice".into(),
+            password: "super-secret-password".into(),
+            scheme: AuthScheme::Basic,
+        });
+        r.proxy = Some(ProxyConfig::Http {
+            url: "http://proxy:8080".into(),
+            username: Some("puser".into()),
+            password: Some("proxy-secret-999".into()),
+        });
+        r.cookies = Some("session=cookie-secret-xyz".into());
+        r.headers
+            .push(("Authorization".into(), "Bearer hf_secret_token".into()));
+        r.headers.push(("X-Public".into(), "visible-val".into()));
+        let dbg = format!("{r:?}");
+        assert!(!dbg.contains("super-secret-password"), "{dbg}");
+        assert!(!dbg.contains("proxy-secret-999"), "{dbg}");
+        assert!(!dbg.contains("cookie-secret-xyz"), "{dbg}");
+        assert!(!dbg.contains("hf_secret_token"), "{dbg}");
+        assert!(dbg.contains("visible-val"), "{dbg}");
+        assert!(dbg.contains("[REDACTED]"), "{dbg}");
+    }
 
     #[test]
     fn request_roundtrip() {

@@ -385,9 +385,9 @@ pub fn video_args(
         s("medium"),
         s("-b:v"),
         format!("{video_kbps}k"),
-        s("-pass"),
+        s("-pass:v"),
         pass.to_string(),
-        s("-passlogfile"),
+        s("-passlogfile:v"),
         path_arg(passlog),
         s("-pix_fmt"),
         s("yuv420p"),
@@ -804,7 +804,7 @@ mod tests {
         let vf = &args[args.iter().position(|a| a == "-vf").unwrap() + 1];
         assert_eq!(vf, &format!("{},fps=30", fit_short_side(480)));
         assert!(args.windows(2).any(|w| w == ["-b:a", "96k"]));
-        assert!(args.windows(2).any(|w| w == ["-pass", "2"]));
+        assert!(args.windows(2).any(|w| w == ["-pass:v", "2"]));
     }
 
     #[test]

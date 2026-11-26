@@ -4,6 +4,34 @@ All notable changes, features, visual refinements, and bug fixes for **Jenzo Dow
 
 ---
 
+## [1.7.0] — 2026-11-27
+
+### 🔒 Critical Security Hardening & Credential Protection
+1. **OS Credential Vault & Zero Plaintext Secrets (`secrets.rs`, `settings.rs`, `manager/`, `request.rs`):**
+   - Added `jenzo-core/src/secrets.rs` storing Hugging Face tokens, proxy passwords, per-download HTTP/FTP credentials, cookies, sensitive headers (`Authorization`, `Proxy-Authorization`, `X-Api-Key`, `X-Auth-Token`), and site-grabber credentials outside SQLite: **OS Credential Manager** (Windows `CredWriteW`/`CredReadW`, macOS Keychain via `security -i`, Linux `secret-tool`) in installed mode, and **Windows DPAPI** (`vault.dpapi` + RAM-only session store for per-item/grabber secrets) in Portable mode.
+   - Transparently migrates legacy plaintext secrets out of `jenzo.db` on first startup, scrubs secrets from UI payloads (`••••••••`), redacts `export_settings()`, sanitizes executable paths (`antivirus.command`, `ytdlp_path`, `ffmpeg_path`) during `import_settings()`, deletes item credentials on completion/removal, and redacts all sensitive fields in `Debug` output.
+2. **Cross-Origin Redirect & Header Injection Protection (`jenzo-engine/src/http/`):**
+   - Stripped `Cookie`, `Authorization`, `Proxy-Authorization`, `X-Api-Key`, and `X-Auth-Token` headers and suppressed `AuthState` (Basic/Digest/NTLM) whenever redirects leave the original site.
+   - Enforced `http`/`https`-only redirect schemes with a strict 10-hop cap (`client.rs`) and explicit `\r`/`\n`/`\0` header injection + hop-by-hop header filtering (`http/mod.rs`).
+3. **Pure-Rust Safe Archive Extractor (`jenzo-core/src/archive.rs`):**
+   - Replaced unbounded ZIP extraction and external `tar` subprocess execution with a unified pure-Rust extractor (`zip`, `tar`, `flate2`, `lzma-rust2`) supporting `.zip`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, and `.txz`.
+   - Enforces Zip Slip path canonicalization, rejects symbolic and hard links, caps entry count (`10,000`), path depth (`64`), per-file size (`10 GiB`), total size (`25 GiB` or `80%` free disk space), and compression ratio (`100:1` above `10 MiB`).
+4. **Tauri Least-Privilege Capabilities, Command Validation & CSP (`capabilities/`, `commands.rs`, `tauri.conf.json`):**
+   - Split wildcard window permissions (`["*"]`) into scoped per-window capabilities (`default.json` for `main`, `dialogs.json` for dialog windows, `overlay.json` for `mini`/`dropzone`) and removed unused `core:webview:allow-create-webview-window`.
+   - Scoped `open_file`, `reveal_path`, `open_path`, and `extract_archive` to tracked download/category/temp/data directories; enforced `.torrent` extension and 32 MiB cap on `read_torrent_file`; moved import/export file I/O to `spawn_blocking` with a 16 MiB cap; tightened CSP (removed cleartext `http:` from `img-src`, added `object-src 'none'; base-uri 'self'; frame-ancestors 'none'`).
+5. **Loopback IPC & Native Host Hardening (`jenzo-core/src/ipc.rs`, `jenzo-native-host/src/ipc.rs`):**
+   - Atomic owner-only file writes (`0o600` on Unix, protected Windows DACL via `SetNamedSecurityInfoW`) for `ipc.json` and data directories.
+   - Added `Origin` and `Host` header verification (`403` anti-CSRF/DNS-rebinding), explicit `4 MiB` body limit, `429` auth-failure rate limiting, and `symlink_metadata` validation in `jenzo-native-host`.
+
+### 🗄️ SQLite Resilience & Bug Fixes
+- **Schema v2, Auto-Backup & Corruption Recovery (`db.rs`):** Upgraded to `SCHEMA_VERSION = 2` with pre-migration `VACUUM INTO` backups (`.bak-v<old>`), startup `PRAGMA quick_check(1)` with automatic quarantine (`jenzo.db.corrupt-<ts>`) and recovery from rotating backups (`backups/`, max 3), plus `downloads_url` and `downloads_trashed_added` indexes.
+- **FFmpeg 7/8 Two-Pass Shrink Fix (`jenzo-video/src/media/shrink.rs`):** Fixed two-pass video shrink failing on FFmpeg 7/8 by scoping `-pass:v` and `-passlogfile:v` to the video stream.
+
+### 📦 Supply Chain, CI & Documentation
+- Added `SECURITY.md`, `deny.toml`, `[profile.dist]` (Thin-LTO for CI releases while preserving fast local incremental builds), unified `winreg = "0.56"`, added `cargo fmt --check`, `cargo-deny`, and `npm audit` gates to CI, hardened `release.yml` against overwriting published release assets, aligned MSRV to `Rust 1.88+`, corrected benchmark/disk-I/O documentation, and established the 8-document engineering knowledge base under `docs/engineering/`.
+
+---
+
 ## [1.6.1] — 2026-11-26
 
 ### 🔧 System Tray & Window-State Deadlock Fix (Critical Stability Update)
@@ -100,7 +128,7 @@ All notable changes, features, visual refinements, and bug fixes for **Jenzo Dow
 
 ## [1.4.0] — 2026-11-08
 
-### ✨ Features & Upgrades (Ported from Prism 1.2.4 + JDM Exclusive Enhancements)
+### ✨ Features & Upgrades
 - **Modernized Capture, Progress, Complete & Browser Integration Views:**
   - Redesigned `CaptureWindow.tsx`, `DetailsWindow.tsx`, `CompleteWindow.tsx`, and `BrowserConnect.tsx` with Liquid Glass cards, live 60-second SVG speed sparkline + `Now / Average / Peak` cards, 16-color connection segment bars, and disk free-space telemetry.
 - **Synchronized Build Pipeline (`build.bat`):**

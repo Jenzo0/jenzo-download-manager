@@ -23,8 +23,16 @@ impl Core {
     ) -> Result<GrabberProject> {
         let _rt = crate::rt::enter();
         let now = now_ms();
+        let id = project_id.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        let mut stored_config = serde_json::to_value(&config)?;
+        let grab_secrets = crate::secrets::extract_grabber_secrets(&mut stored_config);
+        if !grab_secrets.is_empty() {
+            self.0.secrets.set_grabber_secrets(&id, &grab_secrets);
+        } else {
+            self.0.secrets.delete_grabber_secrets(&id);
+        }
         let project = GrabberProject {
-            id: project_id.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+            id,
             name: if name.trim().is_empty() {
                 url::Url::parse(&config.start_url)
                     .ok()
@@ -33,7 +41,7 @@ impl Core {
             } else {
                 name
             },
-            config: serde_json::to_value(&config)?,
+            config: stored_config,
             results: serde_json::json!({"files": [], "pages": 0, "running": true}),
             created_at: now,
             updated_at: now,
@@ -103,6 +111,7 @@ impl Core {
 
     pub fn delete_grabber_project(&self, project_id: &str) -> Result<()> {
         self.stop_grabber(project_id);
+        self.0.secrets.delete_grabber_secrets(project_id);
         self.0.db.delete_grabber_project(project_id)?;
         Ok(())
     }
@@ -123,8 +132,21 @@ impl Core {
             .ok_or_else(|| anyhow!("unknown grabber project"))?;
         let files: Vec<FoundFile> =
             serde_json::from_value(project.results["files"].clone()).unwrap_or_default();
-        let config: GrabberConfig =
+        let mut config: GrabberConfig =
             serde_json::from_value(project.config.clone()).unwrap_or_default();
+        if let Some(sec) = self.0.secrets.get_grabber_secrets(project_id) {
+            if config.cookies.is_empty()
+                && let Some(c) = sec.cookies
+            {
+                config.cookies = c;
+            }
+            if let Some(login) = config.login.as_mut()
+                && login.password.is_empty()
+                && let Some(pw) = sec.login_password
+            {
+                login.password = pw;
+            }
+        }
         let wanted: std::collections::HashSet<&String> = urls.iter().collect();
         let entries = files
             .into_iter()

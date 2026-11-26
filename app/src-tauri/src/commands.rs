@@ -16,8 +16,74 @@ use tauri_plugin_opener::OpenerExt;
 
 pub(crate) type CmdResult<T> = Result<T, String>;
 
+/// Maximum size accepted when reading a `.torrent` file from disk (32 MiB).
+const MAX_TORRENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Maximum size accepted when importing a JSON download list or settings file (16 MiB).
+const MAX_IMPORT_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+fn canonical_or_norm(p: &std::path::Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Collects all directories and files owned or configured by the user inside JDM, used to
+/// prevent untrusted frontend calls from opening or reading arbitrary system paths (SEC-04).
+fn allowed_roots(core: &Core, app: &AppHandle) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let boot = core.bootstrap();
+    roots.push(canonical_or_norm(core.data_dir()));
+    roots.push(canonical_or_norm(&boot.settings.downloads.default_dir));
+    if !boot.settings.hugging_face.folder.trim().is_empty() {
+        roots.push(canonical_or_norm(std::path::Path::new(
+            boot.settings.hugging_face.folder.trim(),
+        )));
+    }
+    for c in &boot.categories {
+        if let Some(dir) = &c.save_dir {
+            roots.push(canonical_or_norm(dir));
+        }
+    }
+    for r in &boot.settings.downloads.smart_rules {
+        if !r.target_dir.trim().is_empty() {
+            roots.push(canonical_or_norm(std::path::Path::new(r.target_dir.trim())));
+        }
+    }
+    for item in &boot.items {
+        roots.push(canonical_or_norm(&item.save_dir));
+    }
+    for job in core.media_jobs() {
+        if let Some(out) = &job.output {
+            roots.push(canonical_or_norm(out));
+            if let Some(parent) = out.parent() {
+                roots.push(canonical_or_norm(parent));
+            }
+        }
+        for inp in &job.inputs {
+            if let Some(parent) = inp.parent() {
+                roots.push(canonical_or_norm(parent));
+            }
+        }
+    }
+    if let Some(d) = crate::integration::extension_dir(app) {
+        roots.push(canonical_or_norm(&d));
+    }
+    if let Some(d) = crate::integration::extension_folder(app, false) {
+        roots.push(canonical_or_norm(&d));
+    }
+    if let Some(d) = crate::integration::extension_folder(app, true) {
+        roots.push(canonical_or_norm(&d));
+    }
+    roots
+}
+
+fn path_within_allowed(core: &Core, app: &AppHandle, candidate: &std::path::Path) -> bool {
+    let cand = canonical_or_norm(candidate);
+    allowed_roots(core, app)
+        .iter()
+        .any(|root| !root.as_os_str().is_empty() && cand.starts_with(root))
 }
 
 #[tauri::command]
@@ -32,7 +98,7 @@ pub async fn update_settings(
     patch: serde_json::Value,
 ) -> CmdResult<Settings> {
     let settings = core.update_settings(&patch).map_err(err)?;
-    crate::apply_shell_settings(&app, &settings);
+    crate::apply_shell_settings(&app, &core.settings());
     Ok(settings)
 }
 
@@ -200,6 +266,20 @@ pub async fn inspect_torrent(
 
 #[tauri::command]
 pub async fn read_torrent_file(path: PathBuf) -> CmdResult<jenzo_torrent::TorrentSource> {
+    let is_torrent = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("torrent"));
+    if !is_torrent {
+        return Err("Only .torrent files can be loaded".into());
+    }
+    let meta = tokio::fs::metadata(&path).await.map_err(err)?;
+    if !meta.is_file() {
+        return Err("Selected path is not a regular file".into());
+    }
+    if meta.len() > MAX_TORRENT_FILE_BYTES {
+        return Err("Torrent file exceeds the 32 MiB safety limit".into());
+    }
     let bytes = tokio::fs::read(&path).await.map_err(err)?;
     Ok(jenzo_torrent::TorrentSource::File(bytes))
 }
@@ -370,11 +450,14 @@ pub async fn open_tools(app: AppHandle, request: serde_json::Value) -> CmdResult
     windows::open_tools(&app, &request).map_err(err)
 }
 
-/// Open a file (a Tools result). A file that's gone is an error, not a new folder.
+/// Open a file (a tracked download or Tools result). Arbitrary system paths are refused.
 #[tauri::command]
-pub async fn open_file(app: AppHandle, path: PathBuf) -> CmdResult<()> {
+pub async fn open_file(core: State<'_, Core>, app: AppHandle, path: PathBuf) -> CmdResult<()> {
     if !path.is_file() {
         return Err("The file isn’t there any more".into());
+    }
+    if !path_within_allowed(&core, &app, &path) {
+        return Err("Refusing to open a file outside Jenzo's managed folders".into());
     }
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
@@ -383,7 +466,14 @@ pub async fn open_file(app: AppHandle, path: PathBuf) -> CmdResult<()> {
 
 /// Show a file in its folder (or the folder, if the file is gone).
 #[tauri::command]
-pub async fn reveal_path(app: AppHandle, path: PathBuf) -> CmdResult<()> {
+pub async fn reveal_path(core: State<'_, Core>, app: AppHandle, path: PathBuf) -> CmdResult<()> {
+    if !path_within_allowed(&core, &app, &path)
+        && !path
+            .parent()
+            .is_some_and(|p| path_within_allowed(&core, &app, p))
+    {
+        return Err("Refusing to reveal a path outside Jenzo's managed folders".into());
+    }
     if path.exists() {
         return app.opener().reveal_item_in_dir(&path).map_err(err);
     }
@@ -517,9 +607,19 @@ pub async fn reveal_item(core: State<'_, Core>, app: AppHandle, id: String) -> C
 }
 
 #[tauri::command]
-pub async fn open_path(app: AppHandle, path: PathBuf) -> CmdResult<()> {
+pub async fn open_path(core: State<'_, Core>, app: AppHandle, path: PathBuf) -> CmdResult<()> {
+    if !path_within_allowed(&core, &app, &path) {
+        return Err("Refusing to open a folder outside Jenzo's configured folders".into());
+    }
     if !path.exists() {
-        std::fs::create_dir_all(&path).map_err(err)?;
+        let p = path.clone();
+        tokio::task::spawn_blocking(move || std::fs::create_dir_all(&p))
+            .await
+            .map_err(err)?
+            .map_err(err)?;
+    }
+    if !path.is_dir() {
+        return Err("Path is not a directory".into());
     }
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
@@ -655,18 +755,33 @@ pub async fn download_grabbed(
 
 #[tauri::command]
 pub async fn export_list(core: State<'_, Core>, path: PathBuf) -> CmdResult<()> {
-    std::fs::write(path, core.export_list().map_err(err)?).map_err(err)
+    let data = core.export_list().map_err(err)?;
+    tokio::task::spawn_blocking(move || std::fs::write(path, data))
+        .await
+        .map_err(err)?
+        .map_err(err)
 }
 
 #[tauri::command]
 pub async fn import_list(core: State<'_, Core>, path: PathBuf) -> CmdResult<usize> {
-    let text = std::fs::read_to_string(path).map_err(err)?;
+    let meta = tokio::fs::metadata(&path).await.map_err(err)?;
+    if !meta.is_file() || meta.len() > MAX_IMPORT_FILE_BYTES {
+        return Err("Import file is missing or exceeds the 16 MiB safety limit".into());
+    }
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
     core.import_list(&text).map_err(err)
 }
 
 #[tauri::command]
 pub async fn export_settings(core: State<'_, Core>, path: PathBuf) -> CmdResult<()> {
-    std::fs::write(path, core.export_settings().map_err(err)?).map_err(err)
+    let data = core.export_settings().map_err(err)?;
+    tokio::task::spawn_blocking(move || std::fs::write(path, data))
+        .await
+        .map_err(err)?
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -675,15 +790,26 @@ pub async fn import_settings(
     app: AppHandle,
     path: PathBuf,
 ) -> CmdResult<Settings> {
-    let text = std::fs::read_to_string(path).map_err(err)?;
+    let meta = tokio::fs::metadata(&path).await.map_err(err)?;
+    if !meta.is_file() || meta.len() > MAX_IMPORT_FILE_BYTES {
+        return Err("Settings file is missing or exceeds the 16 MiB safety limit".into());
+    }
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
     let s = core.import_settings(&text).map_err(err)?;
-    crate::apply_shell_settings(&app, &s);
+    crate::apply_shell_settings(&app, &core.settings());
     Ok(s)
 }
 
 #[tauri::command]
 pub async fn export_diagnostics(core: State<'_, Core>, path: PathBuf) -> CmdResult<()> {
-    core.export_diagnostics(&path).map_err(err)
+    let core = core.inner().clone();
+    tokio::task::spawn_blocking(move || core.export_diagnostics(&path))
+        .await
+        .map_err(err)?
+        .map_err(err)
 }
 
 // ----- tools & integration -----------------------------------------------------------------
@@ -892,7 +1018,23 @@ pub async fn compute_file_sha256(path: PathBuf) -> CmdResult<String> {
 }
 
 #[tauri::command]
-pub async fn extract_archive(path: PathBuf, dest_dir: Option<PathBuf>) -> CmdResult<PathBuf> {
+pub async fn extract_archive(
+    core: State<'_, Core>,
+    app: AppHandle,
+    path: PathBuf,
+    dest_dir: Option<PathBuf>,
+) -> CmdResult<PathBuf> {
+    if !path_within_allowed(&core, &app, &path) {
+        return Err("Refusing to extract an archive outside Jenzo's managed folders".into());
+    }
+    if let Some(ref dest) = dest_dir
+        && !path_within_allowed(&core, &app, dest)
+        && !dest
+            .parent()
+            .is_some_and(|p| path_within_allowed(&core, &app, p))
+    {
+        return Err("Refusing to extract into a folder outside Jenzo's configured folders".into());
+    }
     tokio::task::spawn_blocking(move || Core::extract_archive_file(&path, dest_dir))
         .await
         .map_err(err)?
@@ -903,4 +1045,3 @@ pub async fn extract_archive(path: PathBuf, dest_dir: Option<PathBuf>) -> CmdRes
 pub async fn boost_torrent_trackers(core: State<'_, Core>, id: String) -> CmdResult<usize> {
     core.boost_torrent_trackers(&id).map_err(err)
 }
-

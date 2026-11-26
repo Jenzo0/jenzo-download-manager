@@ -461,7 +461,9 @@ async fn a_picked_video_format_opens_the_video_window_with_it_picked() {
     let request = item.request.clone().unwrap();
     assert_eq!(request["pageUrl"], page);
     assert_eq!(request["choice"]["id"], "v720");
-    assert_eq!(request["context"]["cookies"], "PREF=1");
+    // Session cookies are stripped from persisted/UI request JSON and held in SecretStore.
+    assert!(request["context"]["cookies"].is_null());
+    assert!(core.item_has_secrets(&item.id));
     assert_eq!(request["context"]["userAgent"], "test UA");
     assert!(
         core.pending_video(&v.id).is_none(),
@@ -490,10 +492,11 @@ async fn a_picked_video_format_starts_right_away_without_the_confirmation() {
     let items = core.bootstrap().items;
     assert_eq!(items.len(), 1, "added at once");
     assert_eq!(items[0].kind, ItemKind::Video);
-    assert_eq!(
-        items[0].request.as_ref().unwrap()["context"]["cookies"],
-        "PREF=1"
+    assert!(
+        items[0].request.as_ref().unwrap()["context"]["cookies"].is_null(),
+        "video session cookies must not remain plaintext in item.request"
     );
+    assert!(core.item_has_secrets(&items[0].id));
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     while let Ok(ev) = rx.try_recv() {
         assert!(

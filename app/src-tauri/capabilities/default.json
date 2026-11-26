@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capabilities of all Jenzo windows",
-  "windows": ["*"],
+  "description": "Least-privilege capabilities for the Jenzo main window",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -19,7 +19,6 @@
     "core:window:allow-set-size",
     "core:window:allow-set-position",
     "core:window:allow-is-maximized",
-    "core:webview:allow-create-webview-window",
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",

@@ -235,6 +235,9 @@ pub(crate) fn base_headers(
         message: format!("header {m}"),
     };
     for (k, v) in custom {
+        if k.contains(['\r', '\n', '\0']) || v.contains(['\r', '\n', '\0']) {
+            return Err(invalid(k.clone()));
+        }
         let name = HeaderName::from_bytes(k.trim().as_bytes()).map_err(|_| invalid(k.clone()))?;
         // Hop-by-hop / engine-managed headers are ignored.
         if matches!(
@@ -245,6 +248,10 @@ pub(crate) fn base_headers(
                 | "host"
                 | "content-length"
                 | "connection"
+                | "proxy-connection"
+                | "keep-alive"
+                | "te"
+                | "upgrade"
                 | "transfer-encoding"
         ) {
             continue;
@@ -255,12 +262,18 @@ pub(crate) fn base_headers(
         );
     }
     if let Some(c) = cookies.filter(|c| !c.is_empty()) {
+        if c.contains(['\r', '\n', '\0']) {
+            return Err(invalid("Cookie".into()));
+        }
         h.insert(
             reqwest::header::COOKIE,
             HeaderValue::from_str(c).map_err(|_| invalid("Cookie".into()))?,
         );
     }
     if let Some(r) = referer.filter(|r| !r.is_empty()) {
+        if r.contains(['\r', '\n', '\0']) {
+            return Err(invalid("Referer".into()));
+        }
         h.insert(
             reqwest::header::REFERER,
             HeaderValue::from_str(r).map_err(|_| invalid("Referer".into()))?,
@@ -362,6 +375,9 @@ mod tests {
         assert_eq!(h["cookie"], "a=b");
         assert_eq!(h["accept-encoding"], "identity");
         assert!(base_headers(&[("bad header".into(), "x".into())], None, None).is_err());
+        assert!(base_headers(&[("X-Inj".into(), "ok\r\nEvil: 1".into())], None, None).is_err());
+        assert!(base_headers(&[], Some("a=1\r\nX-Bad: 1"), None).is_err());
+        assert!(base_headers(&[], None, Some("https://a\nEvil: 1")).is_err());
 
         let p = Url::parse("http://p/a").unwrap();
         let m = Url::parse("http://m/a").unwrap();

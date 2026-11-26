@@ -206,15 +206,26 @@ jobs:
           fi
           ls -la out
           [ -n "$(ls -A out)" ] || { echo "Nothing was built"; exit 1; }
-      - name: Create or update the release
+      - name: Create or upload to immutable release
         shell: bash
         run: |
           set -euo pipefail
+          # Enforce immutable published releases: never overwrite binaries on an already-published tag.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx 'false'; then
+            existing=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            for f in out/*; do
+              name=$(basename "$f")
+              if echo "$existing" | grep -Fxq "$name"; then
+                echo "ERROR: Published release $TAG already contains $name. Publish a new patch tag instead of overwriting released binaries."
+                exit 1
+              fi
+            done
+          fi
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jenzo Download Manager $TAG" --notes-file docs/RELEASE_NOTES.md
           fi
-          gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
-          # Checksums for every asset on the release (including ones uploaded by hand).
+          gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY"
+          # Generate CycloneDX SBOM (Cargo metadata) and SHA-256 checksums for every release asset.
           mkdir -p sums && cd sums
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --skip-existing
           rm -f SHA256SUMS.txt

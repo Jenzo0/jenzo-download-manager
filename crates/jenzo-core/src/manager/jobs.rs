@@ -7,7 +7,6 @@ use crate::events::CoreEvent;
 use crate::model::*;
 use crate::settings::{self, ConflictAction, HttpVersion, ProxyMode, Settings};
 use anyhow::{Context, Result, anyhow};
-use parking_lot::Mutex;
 use jenzo_engine::{
     ConflictPolicy, Credentials, DownloadEvent, DownloadHandle, DownloadRequest, DownloadState,
     EngineConfig, EngineError, ExpectedChecksum, HttpPreference, MediaKind, MediaRequest,
@@ -17,6 +16,7 @@ use jenzo_video::{
     AudioFormat, Choice, ChoiceKind, Container, OutputOptions, Plan, Probe, RequestContext,
     SponsorBlockMode, Stage, StreamRole, VideoOptions, YtProgress,
 };
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -538,13 +538,16 @@ fn limiters_for(core: &Core, item: &DownloadItem) -> Vec<Arc<jenzo_engine::RateL
         .unwrap_or_default()
 }
 
-fn build_request(item: &DownloadItem, settings: &Settings) -> Result<DownloadRequest> {
+fn build_request(core: &Core, item: &DownloadItem, settings: &Settings) -> Result<DownloadRequest> {
     let value = item
         .request
         .clone()
         .ok_or_else(|| anyhow!("missing request"))?;
     let mut req: DownloadRequest =
         serde_json::from_value(value).context("invalid stored request")?;
+    if let Some(sec) = core.0.secrets.get_item_secrets(&item.id) {
+        crate::secrets::hydrate_request_secrets(&mut req, &sec);
+    }
     req.destination.dir = item.save_dir.clone();
     // The file name is fixed once known (dialog, probe, or a previous run).
     if !item.file_name.is_empty()
@@ -571,7 +574,7 @@ fn build_request(item: &DownloadItem, settings: &Settings) -> Result<DownloadReq
 
 fn spawn_engine(core: &Core, item: &DownloadItem, media: bool) -> Result<Job> {
     let settings = core.settings();
-    let req = build_request(item, &settings)?;
+    let req = build_request(core, item, &settings)?;
     std::fs::create_dir_all(&item.save_dir)
         .with_context(|| format!("create {}", item.save_dir.display()))?;
     let resume = item
@@ -864,11 +867,14 @@ impl VideoJob {
             .and_then(|v| v.as_str())
             .unwrap_or(&item.url)
             .to_string();
-        let ctx: RequestContext = spec
+        let mut ctx: RequestContext = spec
             .get("context")
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        if let Some(sec) = core.0.secrets.get_item_secrets(&item.id) {
+            crate::secrets::hydrate_video_context(&mut ctx, &sec);
+        }
         let video = &core.0.video;
 
         // Tools first (downloads yt-dlp/deno on first use).

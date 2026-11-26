@@ -12,12 +12,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use parking_lot::Mutex;
 use jenzo_video::media::{self, MediaProgress, shrink};
 pub use jenzo_video::media::{
     MediaInfo, MediaKind, MediaProblem, Quality, ShrinkPlan, Target, Verdict,
 };
 use jenzo_video::{CancellationToken, VideoError};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::events::CoreEvent;

@@ -1565,7 +1565,7 @@ dependencies = [
  "rustc_version",
  "toml 1.1.8+spec-1.1.0",
  "vswhom",
- "winreg 0.56.0",
+ "winreg",
 ]
 
 [[package]]
@@ -2905,7 +2905,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-app"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2934,12 +2934,12 @@ dependencies = [
  "url",
  "window-vibrancy",
  "windows-sys 0.61.2",
- "winreg 0.56.0",
+ "winreg",
 ]
 
 [[package]]
 name = "jenzo-core"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2957,6 +2957,7 @@ dependencies = [
  "jenzo-testserver",
  "jenzo-torrent",
  "jenzo-video",
+ "lzma-rust2",
  "objc2-app-kit",
  "objc2-foundation",
  "parking_lot",
@@ -2968,6 +2969,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2976,13 +2978,13 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
- "winreg 0.56.0",
+ "winreg",
  "zip 9.0.3",
 ]
 
 [[package]]
 name = "jenzo-engine"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3024,19 +3026,19 @@ dependencies = [
 
 [[package]]
 name = "jenzo-native-host"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "ureq",
- "winreg 0.55.0",
+ "winreg",
 ]
 
 [[package]]
 name = "jenzo-testserver"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3057,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-torrent"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3072,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-video"
-version = "1.6.1"
+version = "1.7.0"
 dependencies = [
  "bytes",
  "chrono",
@@ -8131,16 +8133,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "winreg"
-version = "0.55.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb5a765337c50e9ec252c2069be9bf91c7df47afb103b642ba3a53bf8101be97"
-dependencies = [
- "cfg-if",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

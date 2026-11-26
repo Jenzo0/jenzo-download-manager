@@ -36,6 +36,12 @@ fn portable_dir() -> Option<PathBuf> {
     dir.join("portable.txt").exists().then(|| dir.join("data"))
 }
 
+/// True when running in Portable mode (`portable.txt` next to the executable and no
+/// `JENZO_DATA_DIR` override pointing elsewhere).
+pub fn is_portable() -> bool {
+    std::env::var_os(DATA_DIR_ENV).is_none() && portable_dir().is_some()
+}
+
 pub fn database_path() -> PathBuf {
     data_dir().join("jenzo.db")
 }
