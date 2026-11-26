@@ -300,16 +300,61 @@ static CREATING_MAIN: AtomicBool = AtomicBool::new(false);
 #[cfg(not(target_os = "macos"))]
 static TRAY_TRIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Monotonic counter used to debounce disk flushes of `.window-state.json`.
+static SAVE_STATE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Guards against a double-click on the tray icon running `restore_from_tray` twice in a row.
+static LAST_TRAY_RESTORE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Persists window state on the main event loop turn (never re-entrantly inside
+/// `on_window_event` and never from a background thread).
+///
+/// Calling `save_window_state` directly inside `WindowEvent::Moved`/`Resized` deadlocks the main
+/// UI thread whenever `tauri-plugin-window-state`'s `on_window_ready` -> `restore_state` holds
+/// `WindowStateCache`'s non-re-entrant `Mutex` while moving/resizing a recreated window; calling
+/// it from a background thread can AB-BA deadlock with main-thread window events.
+pub fn schedule_save_window_state(app: &AppHandle, delay: Duration) {
+    let generation = SAVE_STATE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        if SAVE_STATE_GEN.load(Ordering::SeqCst) != generation
+            || crate::QUITTING.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let app_for_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if SAVE_STATE_GEN.load(Ordering::SeqCst) != generation
+                || crate::QUITTING.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+            let _ = app_for_main.save_window_state(StateFlags::all() - StateFlags::VISIBLE);
+        });
+    });
+}
+
 /// Restores any progress/details windows hidden to the system tray; if none were hidden,
 /// opens the main window.
 pub fn restore_from_tray(app: &AppHandle) {
+    {
+        let mut last = LAST_TRAY_RESTORE.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        if last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(350)) {
+            return;
+        }
+        *last = Some(now);
+    }
     let mut restored_any = false;
     for (label, w) in app.webview_windows() {
         if (label.starts_with("progress-") || label.starts_with("details-"))
             && !w.is_visible().unwrap_or(true)
         {
-            let _ = w.unminimize();
             let _ = w.show();
+            let _ = w.unminimize();
             let _ = w.set_focus();
             restored_any = true;
         }
@@ -336,9 +381,9 @@ pub fn show_main(app: &AppHandle) {
             create_main(app);
         }
         Some(w) => {
+            let _ = w.show();
             let _ = w.unminimize();
             ensure_window_in_work_area(&w);
-            let _ = w.show();
             let _ = w.set_focus();
         }
         None => create_main(app),
@@ -392,9 +437,18 @@ fn create_main(app: &AppHandle) {
     if CREATING_MAIN.swap(true, Ordering::SeqCst) {
         return;
     }
+    struct CreatingMainGuard;
+    impl Drop for CreatingMainGuard {
+        fn drop(&mut self) {
+            CREATING_MAIN.store(false, Ordering::SeqCst);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let trip = TRAY_TRIP.load(Ordering::SeqCst);
     let app = app.clone();
     // Off the caller's thread: building a window inside an event handler can deadlock WebView2.
     std::thread::spawn(move || {
+        let _guard = CreatingMainGuard;
         // A window that is being destroyed keeps its label for a moment.
         for _ in 0..60 {
             if app.get_webview_window("main").is_none() {
@@ -413,25 +467,34 @@ fn create_main(app: &AppHandle) {
                 .ok_or(tauri::Error::WindowNotFound)?;
             WebviewWindowBuilder::from_config(&app, &config)?.build()
         })();
-        CREATING_MAIN.store(false, Ordering::SeqCst);
+        drop(_guard);
         match built {
             Ok(window) => {
                 tracing::info!("opened the main window again");
-                {
-                    use tauri_plugin_window_state::{StateFlags, WindowExt};
-                    let _ = window.restore_state(StateFlags::all() - StateFlags::VISIBLE);
-                }
-                ensure_window_in_work_area(&window);
-                crate::apply_window_material(&window, &app.state::<Core>().settings());
-                // macOS and Linux show it now (see `SHOW_ON_CREATE`).
-                if SHOW_ON_CREATE {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+                // `tauri-plugin-window-state`'s `on_window_ready` was just queued on the main
+                // thread by `build()` and restores saved size/position there. Queue clamping +
+                // window material right behind it on the main thread so we never race or deadlock
+                // on `WindowStateCache`.
+                let w = window.clone();
+                let app_for_main = app.clone();
+                let _ = window.run_on_main_thread(move || {
+                    ensure_window_in_work_area(&w);
+                    crate::apply_window_material(&w, &app_for_main.state::<Core>().settings());
+                    // macOS and Linux show it now (see `SHOW_ON_CREATE`).
+                    if SHOW_ON_CREATE {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                });
                 // The page shows the window after its first paint; this is only a fallback.
                 std::thread::sleep(Duration::from_millis(1500));
-                if !window.is_visible().unwrap_or(true) {
+                #[cfg(not(target_os = "macos"))]
+                let still_wanted = TRAY_TRIP.load(Ordering::SeqCst) == trip;
+                #[cfg(target_os = "macos")]
+                let still_wanted = true;
+                if still_wanted && !window.is_visible().unwrap_or(true) {
                     let _ = window.show();
+                    let _ = window.unminimize();
                     let _ = window.set_focus();
                 }
             }

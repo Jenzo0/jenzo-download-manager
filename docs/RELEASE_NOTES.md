@@ -4,6 +4,9 @@ Fast multi-connection download manager (**JDM**) and BitTorrent client (**JTM**)
 
 ## What's new in 1.6.1
 
+### 🔧 System Tray & Window-State Stability Fix
+- **Fixed System Tray Unresponsiveness After Idle (`main.rs`, `windows.rs`, `tray.rs`):** Fixed a re-entrant main-thread deadlock when restoring JDM from the system tray after >60 seconds idle (when the hidden main WebView is released to save RAM). Window state persistence is now debounced and safely scheduled on the main event loop turn, `DoubleClick` is handled cleanly alongside left-click on the tray icon, and tray-menu window creation runs off the Win32 menu callback thread.
+
 ### 🛠️ Window Geometry, Right-Side Clipping & Visual Audit Fixes
 1. **Main Window Right-Edge Clipping & Missing Caption Controls (`—`, `□`, `×`) Fixed (`main.css`, `Toolbar.tsx`, `TitleRow.tsx`):**
    - Added `grid-template-columns: minmax(0, 1fr)` to `.sheet` so CSS Grid never expands `.sheet`'s implicit column width beyond the window frame when the toolbar contains many items (especially in `JTM` mode).

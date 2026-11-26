@@ -90,10 +90,7 @@ fn main() {
             let settings = core.settings();
             if let Some(main) = app.get_webview_window("main") {
                 windows::ensure_window_in_work_area(&main);
-                {
-                    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-                    let _ = handle.save_window_state(StateFlags::all() - StateFlags::VISIBLE);
-                }
+                windows::schedule_save_window_state(&handle, std::time::Duration::from_millis(400));
                 apply_window_material(&main, &settings);
                 let show = !background && !settings.general.start_minimized;
                 if show && windows::SHOW_ON_CREATE {
@@ -159,10 +156,12 @@ fn main() {
                 )
                 && !window.is_minimized().unwrap_or(false)
             {
-                use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-                let _ = window
-                    .app_handle()
-                    .save_window_state(StateFlags::all() - StateFlags::VISIBLE);
+                let delay = if matches!(event, WindowEvent::CloseRequested { .. }) {
+                    std::time::Duration::ZERO
+                } else {
+                    std::time::Duration::from_millis(400)
+                };
+                windows::schedule_save_window_state(window.app_handle(), delay);
             }
             if window.label() == "main"
                 && let WindowEvent::CloseRequested { api, .. } = event

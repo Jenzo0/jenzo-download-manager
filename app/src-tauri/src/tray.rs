@@ -89,7 +89,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
             match event.id().as_ref() {
                 "show" => crate::windows::show_main(&app),
                 "add" => {
-                    let _ = crate::windows::open(&app, "addurl", None);
+                    std::thread::spawn(move || {
+                        let _ = crate::windows::open(&app, "addurl", None);
+                    });
                 }
                 "pause_all" => app.state::<Core>().pause_all(),
                 "resume_all" => app.state::<Core>().resume_all(),
@@ -98,10 +100,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
                     refresh(&app);
                 }
                 "mini" => {
-                    let _ = crate::windows::toggle_mini(&app);
+                    std::thread::spawn(move || {
+                        let _ = crate::windows::toggle_mini(&app);
+                    });
                 }
                 "dropzone" => {
-                    let _ = crate::windows::toggle_dropzone(&app);
+                    std::thread::spawn(move || {
+                        let _ = crate::windows::toggle_dropzone(&app);
+                    });
                 }
                 "quit" => {
                     tauri::async_runtime::spawn(async move { crate::quit(&app).await });
@@ -110,12 +116,17 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
             }
         })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                }
+            ) {
                 crate::windows::restore_from_tray(tray.app_handle());
             }
         })

@@ -132,7 +132,7 @@ Designed for local LLM enthusiasts using **LM Studio**, **Ollama**, or **llama.c
 Customize every visual detail in **Settings › Appearance**:
 - **3 Surface Themes:** **Dark Obsidian**, **Liquid Glass** (frosted acrylic blur with high-contrast cards), and **Light**.
 - **Window Transparency Toggle & Opacity Slider:** Enable or disable window transparency with a live `20%–100%` opacity slider.
-- **10 Accent Palettes + 4 Glowing Neon Presets:** Choose from classic studio accents (**Jenzo**, **Cyan**, **Emerald**, **Rose**, **Amber**, **Violet**) or high-voltage **Neon Glow** themes (**Neon Cyber**, **Neon Matrix**, **Neon Laser**, **Neon Electric**) with luminous hover and progress bar effects.
+- **11 Accent Palettes (6 Studio + 5 Glowing Neon):** Choose from classic studio accents (**JDM**, **Cyan**, **Emerald**, **Amber**, **Rose**, **Graphite**) or high-voltage **Neon Glow** themes (**Neon Cyber**, **Neon Matrix**, **Neon Magenta**, **Neon Violet**, **Neon Solar**), plus an independent **JTM (Torrent) accent** and **Neon hover glow** toggle.
 
 <p align="center">
   <img src="docs/screenshots/settings-appearance.png" width="920" alt="Appearance Settings — Liquid Glass Opacity Slider & Neon Glow Themes">
@@ -192,8 +192,8 @@ Tested on Windows 11 (16 logical CPUs, 64 GB RAM, NVMe PCIe 4.0 SSD), with every
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Core Architecture** | **Rust (`tokio` + `librqbit`) + Tauri v2** | Legacy Win32 C++ | C++ (`libtorrent` + Qt) | C++ / Qt | Java (JVM) |
 | **License & Cost** | **Free & Open Source (MIT)** | Paid (\$24.95) / Proprietary | Free (GPL) | Free / Proprietary | Free (Adware in some installers) |
-| **Idle RAM Footprint** | **~28–45 MB (0 MB in Tray after 60s)** | ~35 MB | ~90–140 MB | ~110–180 MB | ❌ **450–900+ MB (JVM)** |
-| **Installer Size** | **~12.5 MB** | ~11 MB | ~38 MB | ~45 MB | ~85+ MB |
+| **Idle RAM Footprint** | **~20–45 MB (WebView freed after 60s in Tray)** | ~35 MB | ~90–140 MB | ~110–180 MB | ❌ **450–900+ MB (JVM)** |
+| **Installer / Portable Size** | **~12.5 MB Setup / ~17.0 MB Portable** | ~11 MB | ~38 MB | ~45 MB | ~85+ MB |
 | **Max Parallel Connections** | **Up to 32 (Dynamic Work-Stealing)** | Up to 32 | N/A (Torrent only) | Up to 10–16 | Up to 20 |
 | **Zero-Copy Disk Writing** | **✅ Yes (Instant completion at 100%)** | ❌ No (Stitches temp files at 99%) | ✅ Yes | ✅ Yes | ✅ Yes |
 | **Built-in BitTorrent (`JTM`)** | **✅ Yes (`librqbit` + 1-Click Tracker Booster)** | ❌ **None (No Torrent Support)** | ✅ Yes | ✅ Yes | ❌ No |
@@ -242,6 +242,16 @@ flowchart LR
 
 ---
 
+## ✨ What's New in `v1.6.1`
+
+- **🔧 System Tray Stability Fix:** Resolved a main-thread deadlock when restoring JDM from the system tray after sitting idle for >60s (when WebView2 memory is freed), added double-click tray support, and moved tray-menu window creation off the Win32 menu callback thread.
+- **🪟 Zero Clipping on Every Display:** Fixed right-edge toolbar/caption clipping, added proportional auto-fit table columns for `1366 × 768` screens, and added native monitor `work_area()` clamping for all windows.
+- **🛡️ Archive & Verification Polish:** Improved the 5-button Download Complete row (`Open`, `Open with...`, `Extract here`, `Open folder`, `Close`), refreshed the localized **What's New** dialog across all 10 languages, and unified the official JDM icon across app, web, and extensions.
+
+See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
+
+---
+
 ## ⬇ Download & Installation (`v1.6.1`)
 
 Every package is published on the **[GitHub Releases page](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)** — this repository contains **source code only**.
@@ -249,9 +259,9 @@ Windows, Linux and macOS packages are built automatically by [GitHub Actions](.g
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.6.1_x64-setup.exe` | **Recommended.** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
+| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.6.1_x64-setup.exe` | **Recommended (~12.5 MB).** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
 | 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.6.1_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
-| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.6.1-windows-x64-portable.zip` | No install — unzip and run `jenzo.exe`. Settings stay in `./data`. |
+| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.6.1-windows-x64-portable.zip` | **No install (~17.0 MB)** — unzip and run `jenzo.exe`. Settings stay in `./data`. |
 | 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.6.1_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
 | 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.6.1_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
 | 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.6.1-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
@@ -335,7 +345,7 @@ If JDM saves you time and accelerates your workflow, you can support ongoing dev
 
 <p align="center">
   <a href="https://ipn.eg/S/jenzo2/instapay/0t6Gvj">
-    <img src="app/public/instapay-qr.png" width="220" alt="Support Jenzo via InstaPay QR Code">
+    <img src="app/public/instapay-qr.jpg" width="220" alt="Support Jenzo via InstaPay QR Code">
   </a>
   <br><br>
   <a href="https://ipn.eg/S/jenzo2/instapay/0t6Gvj">

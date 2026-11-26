@@ -4,7 +4,13 @@ All notable changes, features, visual refinements, and bug fixes for **Jenzo Dow
 
 ---
 
-## [1.6.1] — 2026-11-14
+## [1.6.1] — 2026-11-26
+
+### 🔧 System Tray & Window-State Deadlock Fix (Critical Stability Update)
+1. **Fixed System Tray Freeze After Idle (`main.rs`, `windows.rs`, `tray.rs`):**
+   - Resolved a re-entrant main-thread deadlock in `tauri-plugin-window-state` triggered when reopening the main window after it had been hidden in the system tray for >60 seconds (when WebView2 memory is released and the main window is recreated). Calling `save_window_state()` synchronously inside `WindowEvent::Moved`/`Resized` re-entered `WindowStateCache`'s non-re-entrant `Mutex` while `on_window_ready` → `restore_state` was already holding it, freezing the Win32 message loop so tray double-clicks and right-click menus stopped responding.
+   - Replaced synchronous window-state writes in `on_window_event` with debounced main-thread persistence (`windows::schedule_save_window_state`), removed the redundant background-thread `restore_state` call in `create_main`, and queued `ensure_window_in_work_area` + `apply_window_material` on the main thread right behind `on_window_ready`.
+   - Added a panic-safe `Drop` guard around `CREATING_MAIN`, added `TrayIconEvent::DoubleClick` handling alongside left-click with a 350ms debounce in `restore_from_tray`, and moved tray-menu secondary window creation (`Add URL`, `Mini window`, `Drop zone`) off the Win32 menu callback thread to prevent WebView2 re-entrancy deadlocks.
 
 ### 🛠️ Window Geometry, Right-Side Clipping & Visual Audit Fixes
 1. **Main Window Right-Edge Clipping & Missing Caption Controls (`—`, `□`, `×`) Fixed (`main.css`, `Toolbar.tsx`, `TitleRow.tsx`):**
