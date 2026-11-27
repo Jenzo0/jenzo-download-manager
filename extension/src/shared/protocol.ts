@@ -14,6 +14,7 @@ export const NATIVE_HOST_NAME = 'dev.jenzo.host';
 
 export type BrowserName = 'chrome' | 'edge' | 'brave' | 'opera' | 'vivaldi' | 'chromium' | 'firefox';
 export type BypassKey = 'alt' | 'shift' | 'ctrl' | 'meta' | 'none';
+export type CookieTransferMode = 'all' | 'allowlist' | 'off';
 
 /** Capture settings: sent by the app in the `hello` reply, cached and editable in the extension. */
 export interface CaptureSettings {
@@ -33,6 +34,10 @@ export interface CaptureSettings {
   showVideoButton: boolean;
   /** Hosts whose pages are resolved by the app (`probeVideo`, yt-dlp) instead of sniffed streams. */
   videoSites: string[];
+  /** Controls when session cookies are handed off to JDM (`all`, `allowlist`, or `off`). */
+  cookieTransferMode?: CookieTransferMode;
+  /** Domains permitted to transfer cookies when `cookieTransferMode === 'allowlist'`. */
+  cookieAllowedDomains?: string[];
 }
 
 export interface ProtocolError {

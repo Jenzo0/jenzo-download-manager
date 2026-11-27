@@ -30,6 +30,7 @@ npm run dev                       # UI only, in a normal browser, with a demo ba
 | `crates/jenzo-core` | App logic: download manager, SQLite, queues, scheduler, grabber, browser IPC |
 | `crates/jenzo-video` | yt-dlp / ffmpeg / deno management, quality choices, muxing |
 | `crates/jenzo-torrent` | BitTorrent / magnet support |
+| `crates/jenzo-cli` | Official `jdm` CLI binary & opt-in safe MCP (`jdm mcp`) stdio server |
 | `crates/jenzo-native-host` | Native messaging host (browser ↔ app) and browser registration |
 | `crates/jenzo-testserver` | Configurable local HTTP server for tests and benchmarks |
 | `app/` | React UI (`src/`) and the Tauri shell (`src-tauri/`) |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { storeCookiesToAdd } from '../src/shared/cookies';
+import { shouldTransferCookies, storeCookiesToAdd } from '../src/shared/cookies';
 
 // What cookies.getAll returns for https://bank.example/statement.pdf.
 const stored = [
@@ -46,5 +46,16 @@ describe('storeCookiesToAdd', () => {
     // A known Cookie header is the browser's own decision: no Strict cookie is added to it.
     expect(storeCookiesToAdd(all, url, '', 'https://bank.example/').map((c) => c.name)).toEqual(['prefs', 'x', 'y', 'z']);
     expect(storeCookiesToAdd(all, url, undefined, 'not a url').map((c) => c.name)).toEqual(['prefs', 'x', 'y', 'z']);
+  });
+});
+
+describe('shouldTransferCookies', () => {
+  it('enforces all, off, and allowlist domain policies', () => {
+    expect(shouldTransferCookies('https://github.com/file.zip', 'all', [])).toBe(true);
+    expect(shouldTransferCookies('https://github.com/file.zip', undefined, [])).toBe(true);
+    expect(shouldTransferCookies('https://github.com/file.zip', 'off', ['github.com'])).toBe(false);
+    expect(shouldTransferCookies('https://github.com/file.zip', 'allowlist', [])).toBe(false);
+    expect(shouldTransferCookies('https://objects.github.com/file.zip', 'allowlist', ['github.com'])).toBe(true);
+    expect(shouldTransferCookies('https://evil.example/file.zip', 'allowlist', ['github.com'])).toBe(false);
   });
 });

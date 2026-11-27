@@ -8,14 +8,16 @@ use anyhow::{Context, Result};
 use librqbit::api::TorrentIdOrHash;
 use librqbit::limits::LimitsConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ByteBufOwned, ManagedTorrent, Session,
-    SessionOptions, SessionPersistenceConfig, TorrentStatsState, ValidatedTorrentMetaV1Info,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ByteBufOwned, DhtSessionConfig,
+    ListenerOptions, ManagedTorrent, Session, SessionOptions, SessionPersistenceConfig,
+    TorrentStatsState, ValidatedTorrentMetaV1Info,
 };
+use std::collections::{HashMap, HashSet};
+use std::net::{Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 
 type ManagedTorrentHandle = Arc<ManagedTorrent>;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -67,17 +69,57 @@ pub enum TorrentState {
     Error,
 }
 
+/// Network configuration for a JTM BitTorrent session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TorrentSessionConfig {
+    /// Listening TCP port (`0` = OS-assigned ephemeral port).
+    pub listen_port: u16,
+    /// Enable automatic UPnP IGD port forwarding on the router.
+    pub enable_upnp: bool,
+    /// Enable Mainline DHT peer discovery.
+    pub enable_dht: bool,
+    /// Enable Local Service Discovery (LAN peers).
+    pub enable_lsd: bool,
+}
+
+impl Default for TorrentSessionConfig {
+    fn default() -> Self {
+        Self {
+            listen_port: 0,
+            enable_upnp: true,
+            enable_dht: true,
+            enable_lsd: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentProgress {
     pub state: TorrentState,
     pub downloaded: u64,
+    pub downloaded_bytes: u64,
     pub uploaded: u64,
+    pub uploaded_bytes: u64,
     pub total: u64,
+    pub total_bytes: u64,
     /// Bytes per second.
     pub download_speed: u64,
     pub upload_speed: u64,
     pub peers: u32,
+    pub peers_live: u32,
+    pub peers_seen: u32,
+    pub peers_connecting: u32,
+    pub peers_queued: u32,
+    pub peers_dead: u32,
+    pub peers_tcp: u32,
+    pub peers_utp: u32,
+    /// Downloaded bytes per file index, aligned with `TorrentMeta::files`.
+    #[serde(default)]
+    pub file_progress: Vec<u64>,
+    pub downloaded_pieces: u64,
+    pub average_piece_ms: Option<u64>,
     pub eta_secs: Option<u64>,
     pub finished: bool,
     pub error: Option<String>,
@@ -93,12 +135,29 @@ pub struct TorrentEngine {
 }
 
 impl TorrentEngine {
-    /// Start the session. `state_dir` holds persistence; `default_output` is used when
-    /// a torrent is added without an explicit folder.
+    /// Start the session with default network options. `state_dir` holds persistence;
+    /// `default_output` is used when a torrent is added without an explicit folder.
     pub async fn start(state_dir: &Path, default_output: PathBuf) -> Result<Self> {
+        Self::start_with_config(state_dir, default_output, TorrentSessionConfig::default()).await
+    }
+
+    /// Start the session with explicit port, UPnP, DHT, and LSD configuration.
+    pub async fn start_with_config(
+        state_dir: &Path,
+        default_output: PathBuf,
+        cfg: TorrentSessionConfig,
+    ) -> Result<Self> {
         std::fs::create_dir_all(state_dir).context("create torrent state dir")?;
+        let listen = ListenerOptions {
+            listen_addr: SocketAddr::from((Ipv6Addr::UNSPECIFIED, cfg.listen_port)),
+            enable_upnp_port_forwarding: cfg.enable_upnp,
+            ..Default::default()
+        };
         let opts = SessionOptions {
             fastresume: true,
+            dht: cfg.enable_dht.then(DhtSessionConfig::default),
+            disable_local_service_discovery: !cfg.enable_lsd,
+            listen: Some(listen),
             persistence: Some(SessionPersistenceConfig::Json {
                 folder: Some(state_dir.to_path_buf()),
             }),
@@ -232,19 +291,49 @@ impl TorrentEngine {
         };
         let download_speed = live.map(|l| mib(l.download_speed.mbps)).unwrap_or(0);
         let remaining = stats.total_bytes.saturating_sub(stats.progress_bytes);
+        let ps = live.map(|l| &l.snapshot.peer_stats);
+        let peers_live = ps.map(|p| p.live).unwrap_or(0);
+        let average_piece_ms = live
+            .and_then(|l| l.average_piece_download_time)
+            .map(|d| d.as_millis() as u64);
         Some(TorrentProgress {
             state,
             downloaded: stats.progress_bytes,
+            downloaded_bytes: stats.progress_bytes,
             uploaded: stats.uploaded_bytes,
+            uploaded_bytes: stats.uploaded_bytes,
             total: stats.total_bytes,
+            total_bytes: stats.total_bytes,
             download_speed,
             upload_speed: live.map(|l| mib(l.upload_speed.mbps)).unwrap_or(0),
-            peers: live.map(|l| l.snapshot.peer_stats.live).unwrap_or(0),
+            peers: peers_live,
+            peers_live,
+            peers_seen: ps.map(|p| p.seen).unwrap_or(0),
+            peers_connecting: ps.map(|p| p.connecting).unwrap_or(0),
+            peers_queued: ps.map(|p| p.queued).unwrap_or(0),
+            peers_dead: ps.map(|p| p.dead).unwrap_or(0),
+            peers_tcp: ps.map(|p| p.live_tcp).unwrap_or(0),
+            peers_utp: ps.map(|p| p.live_utp).unwrap_or(0),
+            file_progress: stats.file_progress.clone(),
+            downloaded_pieces: live
+                .map(|l| l.snapshot.downloaded_and_checked_pieces)
+                .unwrap_or(0),
+            average_piece_ms,
             eta_secs: (download_speed > 0 && !stats.finished).then(|| remaining / download_speed),
             finished: stats.finished,
             error: stats.error.clone(),
             name: handle.name(),
         })
+    }
+
+    /// Update the set of selected file indices for an active or paused torrent.
+    pub async fn update_only_files(
+        &self,
+        info_hash: &str,
+        only_files: &HashSet<usize>,
+    ) -> Result<()> {
+        let handle = self.handle(info_hash).context("unknown torrent")?;
+        self.session.update_only_files(&handle, only_files).await
     }
 
     pub async fn pause(&self, info_hash: &str) -> Result<()> {
@@ -416,5 +505,48 @@ mod tests {
             let json = serde_json::to_string(&src).unwrap();
             assert_eq!(serde_json::from_str::<TorrentSource>(&json).unwrap(), src);
         }
+    }
+
+    #[test]
+    fn torrent_progress_serializes_ui_telemetry_fields() {
+        let cfg = TorrentSessionConfig::default();
+        assert_eq!(cfg.listen_port, 0);
+        assert!(cfg.enable_upnp);
+        assert!(cfg.enable_dht);
+
+        let p = TorrentProgress {
+            state: TorrentState::Downloading,
+            downloaded: 500,
+            downloaded_bytes: 500,
+            uploaded: 120,
+            uploaded_bytes: 120,
+            total: 1000,
+            total_bytes: 1000,
+            download_speed: 250,
+            upload_speed: 50,
+            peers: 7,
+            peers_live: 7,
+            peers_seen: 22,
+            peers_connecting: 3,
+            peers_queued: 4,
+            peers_dead: 1,
+            peers_tcp: 6,
+            peers_utp: 1,
+            file_progress: vec![400, 100],
+            downloaded_pieces: 12,
+            average_piece_ms: Some(145),
+            eta_secs: Some(2),
+            finished: false,
+            error: None,
+            name: Some("ubuntu.iso".into()),
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["downloadedBytes"], 500);
+        assert_eq!(v["totalBytes"], 1000);
+        assert_eq!(v["uploadedBytes"], 120);
+        assert_eq!(v["peersLive"], 7);
+        assert_eq!(v["peersSeen"], 22);
+        assert_eq!(v["peersConnecting"], 3);
+        assert_eq!(v["fileProgress"], serde_json::json!([400, 100]));
     }
 }

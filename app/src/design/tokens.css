@@ -197,7 +197,8 @@
    -------------------------------------------------------------------------- */
 :root,
 [data-theme="dark"],
-[data-theme="glass"] {
+[data-theme="glass"],
+[data-theme="amoled"] {
   color-scheme: dark;
 
   /* Canvas = the window background that glass refracts. The ambient field
@@ -332,6 +333,44 @@
   --surface-raised: rgb(255 255 255 / 0.055);
   --surface-overlay: rgb(22 23 31 / 0.68);
   --shadow-sheet: var(--glass-highlight), var(--glass-shadow);
+}
+
+/* --------------------------------------------------------------------------
+   2c. AMOLED theme
+   True OLED #000000 canvas and content sheets with crisp hairline borders
+   and WCAG AAA text contrast (19.6:1 primary on #000000).
+   -------------------------------------------------------------------------- */
+[data-theme="amoled"] {
+  color-scheme: dark;
+  --bg-canvas: #000000;
+  --ambient-1: rgb(var(--accent-rgb) / 0.14);
+  --ambient-2: rgb(47 203 230 / 0.07);
+  --ambient-3: transparent;
+  --bg-ambient:
+    radial-gradient(50% 45% at 0% 0%, var(--ambient-1) 0%, transparent 65%),
+    radial-gradient(40% 45% at 0% 100%, var(--ambient-2) 0%, transparent 65%);
+
+  --surface-sunken: #000000;
+  --surface-base: #000000;
+  --surface-raised: #08090c;
+  --surface-overlay: #0c0d12;
+
+  --text-primary: #f5f7fc;     /* 19.6:1 on #000000 */
+  --text-secondary: #adb3c4;   /*  9.9:1 on #000000 */
+  --text-tertiary: #8f96aa;    /*  6.9:1 on #000000 */
+
+  --border-subtle: rgb(255 255 255 / 0.09);
+  --border-default: rgb(255 255 255 / 0.14);
+  --border-strong: rgb(255 255 255 / 0.22);
+  --divider: rgb(255 255 255 / 0.085);
+
+  --input-bg: #050608;
+  --glass-tint: rgb(4 5 8 / 0.78);
+  --glass-tint-strong: rgb(6 7 10 / 0.90);
+  --glass-tint-subtle: rgb(4 5 8 / 0.62);
+  --glass-fallback: #050608;
+  --glass-fallback-strong: #08090c;
+  --shadow-sheet: 0 0 0 1px rgb(255 255 255 / 0.10), 0 10px 30px -10px rgb(0 0 0 / 0.9);
 }
 
 /* --------------------------------------------------------------------------

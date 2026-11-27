@@ -1,3 +1,6 @@
+import type { CookieTransferMode } from './protocol';
+import { siteMatches } from './rules';
+
 export interface CookieLike {
   name: string;
   value: string;
@@ -90,4 +93,21 @@ export function pickCookieStoreId(stores: CookieStoreLike[], incognito: boolean)
   if (flagged) return flagged.id;
   const known = stores.find((s) => s.id === '1' || s.id === 'firefox-private');
   return known?.id;
+}
+
+/**
+ * Decides whether browser session cookies for `url` may be handed off to JDM under the
+ * configured cookie transfer policy (`all`, `allowlist`, or `off`).
+ */
+export function shouldTransferCookies(
+  url: string,
+  mode: CookieTransferMode | undefined,
+  allowedDomains: readonly string[] | undefined,
+): boolean {
+  if (mode === 'off') return false;
+  if (mode === 'allowlist') {
+    if (!allowedDomains || allowedDomains.length === 0) return false;
+    return allowedDomains.some((pattern) => siteMatches(url, pattern));
+  }
+  return true;
 }

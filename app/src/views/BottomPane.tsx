@@ -100,42 +100,70 @@ export function BottomPane() {
 
 function TorrentFilesTab({ details, saveDir }: { details: ItemDetails | null; saveDir: string }) {
   const files = details?.torrentMeta?.files ?? [];
+  const fileProgress = details?.torrentProgress?.fileProgress ?? [];
   if (!files.length) {
     return <p className="pane__hint">{t("Torrent file list is available while active or after metadata is resolved.")}</p>;
   }
   return (
     <div style={{ display: "grid", gap: 4 }}>
-      {files.map((f) => (
-        <div
-          key={f.index}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "36px minmax(0, 1fr) 90px auto",
-            alignItems: "center",
-            gap: 10,
-            padding: "5px 10px",
-            borderRadius: 7,
-            background: "var(--control-bg)",
-            fontSize: 12,
-          }}
-        >
-          <span className="t-mono text-tertiary">#{f.index + 1}</span>
-          <span className="ellipsis" dir="auto" title={f.path}>
-            {f.path}
-          </span>
-          <span className="tnum text-secondary" style={{ textAlign: "end" }}>
-            {formatBytes(f.size)}
-          </span>
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm"
-            onClick={() => void api.revealPath(fullPath(saveDir, f.path))}
-            title={t("Show in folder")}
+      {files.map((f) => {
+        const done = Math.min(f.size, fileProgress[f.index] ?? 0);
+        const pct = f.size > 0 ? Math.min(100, Math.round((done / f.size) * 100)) : 100;
+        return (
+          <div
+            key={f.index}
+            style={{
+              display: "grid",
+              gridTemplateColumns: "36px minmax(0, 1fr) 110px 90px auto",
+              alignItems: "center",
+              gap: 10,
+              padding: "5px 10px",
+              borderRadius: 7,
+              background: "var(--control-bg)",
+              fontSize: 12,
+            }}
           >
-            <Icon name="folder-open" size={13} />
-          </button>
-        </div>
-      ))}
+            <span className="t-mono text-tertiary">#{f.index + 1}</span>
+            <span className="ellipsis" dir="auto" title={f.path}>
+              {f.path}
+            </span>
+            <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span
+                style={{
+                  flex: 1,
+                  height: 5,
+                  borderRadius: 999,
+                  background: "var(--track-bg)",
+                  overflow: "hidden",
+                }}
+              >
+                <span
+                  style={{
+                    display: "block",
+                    height: "100%",
+                    width: `${pct}%`,
+                    background: pct >= 100 ? "var(--success)" : "var(--accent)",
+                  }}
+                />
+              </span>
+              <span className="tnum text-tertiary" style={{ fontSize: 11, minWidth: 30, textAlign: "end" }}>
+                {pct}%
+              </span>
+            </span>
+            <span className="tnum text-secondary" style={{ textAlign: "end" }}>
+              {formatBytes(f.size)}
+            </span>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void api.revealPath(fullPath(saveDir, f.path))}
+              title={t("Show in folder")}
+            >
+              <Icon name="folder-open" size={13} />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -148,11 +176,29 @@ function TorrentTrackersTab({ details, id }: { details: ItemDetails | null; id: 
   return (
     <div style={{ display: "grid", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-        <div style={{ display: "flex", gap: 16, fontSize: 12 }}>
+        <div style={{ display: "flex", gap: 16, fontSize: 12, flexWrap: "wrap" }}>
           <span>
             <span className="text-tertiary">{t("Peers")}: </span>
             <b className="tnum">{tp ? `${tp.peersLive} / ${tp.peersSeen}` : "—"}</b>
           </span>
+          {tp && (tp.peersConnecting ?? 0) > 0 && (
+            <span>
+              <span className="text-tertiary">{t("Connecting")}: </span>
+              <b className="tnum">{tp.peersConnecting}</b>
+            </span>
+          )}
+          {tp && ((tp.peersTcp ?? 0) > 0 || (tp.peersUtp ?? 0) > 0) && (
+            <span>
+              <span className="text-tertiary">TCP/uTP: </span>
+              <b className="tnum">{`${tp.peersTcp ?? 0} / ${tp.peersUtp ?? 0}`}</b>
+            </span>
+          )}
+          {tp && (tp.downloadedPieces ?? 0) > 0 && (
+            <span>
+              <span className="text-tertiary">{t("Pieces")}: </span>
+              <b className="tnum">{tp.downloadedPieces}</b>
+            </span>
+          )}
           <span>
             <span className="text-tertiary">{t("Upload")}: </span>
             <b className="tnum">{tp ? formatSpeed(tp.uploadSpeed) : "—"}</b>

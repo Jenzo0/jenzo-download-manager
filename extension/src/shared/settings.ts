@@ -1,4 +1,4 @@
-import type { BypassKey, CaptureSettings } from './protocol';
+import type { BypassKey, CaptureSettings, CookieTransferMode } from './protocol';
 
 /** IDM-like default extension list. */
 export const DEFAULT_EXTENSIONS = (
@@ -73,9 +73,12 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   bypassKey: 'alt',
   showVideoButton: true,
   videoSites: DEFAULT_VIDEO_SITES,
+  cookieTransferMode: 'all',
+  cookieAllowedDomains: [],
 };
 
 const BYPASS_KEYS: BypassKey[] = ['alt', 'shift', 'ctrl', 'meta', 'none'];
+const COOKIE_MODES: CookieTransferMode[] = ['all', 'allowlist', 'off'];
 
 function stringList(v: unknown, fallback: string[], map: (s: string) => string): string[] {
   if (typeof v === 'string') v = v.split(/[\s,;]+/);
@@ -95,6 +98,9 @@ export function normalizeSettings(input: unknown, base: CaptureSettings = DEFAUL
   const bool = (k: keyof CaptureSettings, d: boolean) => (typeof p[k] === 'boolean' ? (p[k] as boolean) : d);
   const minSize = typeof p.minSize === 'number' && Number.isFinite(p.minSize) && p.minSize >= 0 ? Math.floor(p.minSize) : base.minSize;
   const bypassKey = BYPASS_KEYS.includes(p.bypassKey as BypassKey) ? (p.bypassKey as BypassKey) : base.bypassKey;
+  const cookieTransferMode = COOKIE_MODES.includes(p.cookieTransferMode as CookieTransferMode)
+    ? (p.cookieTransferMode as CookieTransferMode)
+    : (base.cookieTransferMode ?? 'all');
   return {
     captureEnabled: bool('captureEnabled', base.captureEnabled),
     extensions: stringList(p.extensions, base.extensions, (s) => s.replace(/^\*?\./, '').toUpperCase()),
@@ -104,6 +110,8 @@ export function normalizeSettings(input: unknown, base: CaptureSettings = DEFAUL
     bypassKey,
     showVideoButton: bool('showVideoButton', base.showVideoButton),
     videoSites: stringList(p.videoSites, base.videoSites, (s) => s.toLowerCase().replace(/^\*\./, '')),
+    cookieTransferMode,
+    cookieAllowedDomains: stringList(p.cookieAllowedDomains, base.cookieAllowedDomains ?? [], (s) => s.toLowerCase()),
   };
 }
 

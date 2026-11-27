@@ -12,6 +12,7 @@
  */
 import { BypassTracker } from '../shared/bypass';
 import { api } from '../shared/api';
+import { shouldTransferCookies } from '../shared/cookies';
 import type { NativeError } from '../shared/correlator';
 import type { DownloadRequest } from '../shared/protocol';
 import { type CaptureCandidate, decideCapture, filenameFromContentDisposition, filenameFromUrl, isAttachment } from '../shared/rules';
@@ -69,9 +70,16 @@ export async function maybeHandOff({ candidate, req, incognito }: HandOffInput):
   // The page that started the download, as the browser's Referer names it: a download another site
   // started must not gain the SameSite=Strict cookies the browser withheld from it.
   const capture = { initiator: req?.referer || candidate.referrer || undefined };
+  const allowUrlCookies = shouldTransferCookies(url, st.settings.cookieTransferMode, st.settings.cookieAllowedDomains);
+  const allowFinalCookies =
+    !!finalUrl &&
+    !sameOrigin(url, finalUrl) &&
+    shouldTransferCookies(finalUrl, st.settings.cookieTransferMode, st.settings.cookieAllowedDomains);
   const [cookies, finalCookies] = await Promise.all([
-    cookieHeaderFor(url, incognito, req && req.url === url ? req.cookie : undefined, capture),
-    finalUrl && !sameOrigin(url, finalUrl) ? cookieHeaderFor(finalUrl, incognito, req?.cookie, capture) : Promise.resolve(undefined),
+    allowUrlCookies
+      ? cookieHeaderFor(url, incognito, req && req.url === url ? req.cookie : undefined, capture)
+      : Promise.resolve(''),
+    allowFinalCookies ? cookieHeaderFor(finalUrl!, incognito, req?.cookie, capture) : Promise.resolve(undefined),
   ]);
   const headers: Record<string, string> = {};
   if (req?.origin) headers.Origin = req.origin;

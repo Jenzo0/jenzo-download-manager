@@ -4,16 +4,21 @@
 
 import type { MediaFile, MediaJob, MediaRequest, ShrinkPlan, ToolsRequest } from "./media";
 import type {
+  AutomationLogEntry,
   BatchInfo,
   Bootstrap,
   CaptureInfo,
   Category,
   ConflictAction,
   CoreEvent,
+  CreatedApiToken,
+  DiagnosticsSnapshot,
   DownloadItem,
   GrabberConfig,
   GrabberProject,
   ItemDetails,
+  LocalApiStatus,
+  NetworkInterfaceInfo,
   PostAction,
   Queue,
   Settings,
@@ -317,8 +322,21 @@ export const api = {
   quit: () => invoke<void>("quit_app"),
   freeSpace: (path: string) => invoke<number | null>("free_space", { path }),
   computeFileSha256: (path: string) => invoke<string>("compute_file_sha256", { path }),
+  computeFileChecksum: (path: string, algo: "blake3" | "sha512" | "sha256" | "sha1" | "md5") =>
+    invoke<string>("compute_file_checksum", { path, algo }),
+  listNetworkInterfaces: () => invoke<NetworkInterfaceInfo[]>("list_network_interfaces"),
+  importMetalink: (xml: string, saveDir?: string, startNow = true) =>
+    invoke<DownloadItem[]>("import_metalink", { xml, saveDir: saveDir ?? null, startNow }),
   extractArchive: (path: string, destDir?: string) => invoke<string>("extract_archive", { path, destDir: destDir ?? null }),
   boostTorrentTrackers: (id: string) => invoke<number>("boost_torrent_trackers", { id }),
+  updateTorrentFiles: (id: string, onlyFiles: number[]) => invoke<void>("update_torrent_files", { id, onlyFiles }),
+  diagnosticsSnapshot: () => invoke<DiagnosticsSnapshot>("diagnostics_snapshot"),
+  localApiStatus: () => invoke<LocalApiStatus>("local_api_status"),
+  createApiToken: (name: string, scopes: string[], writeDiscovery = false) =>
+    invoke<CreatedApiToken>("create_api_token", { name, scopes, writeDiscovery }),
+  revokeApiToken: (id: string) => invoke<boolean>("revoke_api_token", { id }),
+  automationLogs: () => invoke<AutomationLogEntry[]>("automation_logs"),
+  pollRssFeedsNow: () => invoke<number>("poll_rss_feeds_now"),
 };
 
 export interface ToolInfo {

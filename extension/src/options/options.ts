@@ -23,6 +23,8 @@ function fill(s: CaptureSettings, st?: StoredState): void {
   $<HTMLInputElement>('minSize').value = String(Math.round(s.minSize / 1024));
   $<HTMLTextAreaElement>('excludedSites').value = s.excludedSites.join('\n');
   $<HTMLTextAreaElement>('videoSites').value = s.videoSites.join('\n');
+  $<HTMLSelectElement>('cookieTransferMode').value = s.cookieTransferMode ?? 'all';
+  $<HTMLTextAreaElement>('cookieAllowedDomains').value = (s.cookieAllowedDomains ?? []).join('\n');
   if (st) {
     $('source-line').textContent =
       st.settingsSource === 'app'
@@ -42,6 +44,8 @@ function read(): Partial<CaptureSettings> {
     minSize: Math.max(0, Number($<HTMLInputElement>('minSize').value) || 0) * 1024,
     excludedSites: lines('excludedSites'),
     videoSites: lines('videoSites'),
+    cookieTransferMode: $<HTMLSelectElement>('cookieTransferMode').value as CaptureSettings['cookieTransferMode'],
+    cookieAllowedDomains: lines('cookieAllowedDomains'),
   };
 }
 

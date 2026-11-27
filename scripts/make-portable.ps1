@@ -26,6 +26,12 @@ Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $release "jenzo.exe") $stage
 
+# Bundle the official CLI & opt-in MCP server (jdm.exe) when built alongside the desktop app.
+$jdmBin = Join-Path $release "jdm.exe"
+if (Test-Path $jdmBin) {
+  Copy-Item $jdmBin $stage
+}
+
 # Copy required runtime DLLs (e.g. WebView2Loader.dll for GNU toolchain)
 Get-ChildItem -Path $release -Filter "*.dll" | ForEach-Object {
   Copy-Item $_.FullName $stage

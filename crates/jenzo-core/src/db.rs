@@ -59,6 +59,18 @@ impl Db {
         self.recovered_from_corruption
     }
 
+    pub const fn schema_version() -> i64 {
+        SCHEMA_VERSION
+    }
+
+    pub fn file_size_bytes(&self) -> u64 {
+        self.path
+            .as_deref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
     /// Writes the WAL back into the main database file (on shutdown).
     pub fn checkpoint(&self) {
         let conn = self.conn.lock();

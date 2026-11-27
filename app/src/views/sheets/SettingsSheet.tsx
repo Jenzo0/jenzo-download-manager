@@ -6,14 +6,14 @@ import { BrandTile } from "../../components/LogoMark";
 import { Icon, type IconName } from "../../design/icons";
 import { type DeepPartial, patchSettings } from "../../lib/actions";
 import { api, type HfContext, type IntegrationStatus, type ToolStatus } from "../../lib/api";
-import { formatDate } from "../../lib/format";
+import { formatBytes, formatDate } from "../../lib/format";
 import { LANGUAGES, t, tk } from "../../lib/i18n";
 import { needsRepair } from "../../lib/integration";
 import { openUrl, REPO_URL } from "../../lib/links";
 import { categoryIcon, displayName } from "../../lib/present";
 import { COMPLETE_SOUNDS } from "../../lib/sounds";
 import { playSound, useApp } from "../../lib/store";
-import type { Settings } from "../../lib/types";
+import type { CreatedApiToken, DiagnosticsSnapshot, LocalApiStatus, NetworkInterfaceInfo, Settings } from "../../lib/types";
 import { attempt, toast, useUi } from "../../lib/ui";
 import { copyText, pickFile, pickFolder, pickSavePath } from "../../lib/win";
 import { scheduleSummary } from "./SchedulerSheet";
@@ -33,6 +33,7 @@ export const SECTIONS: { id: string; label: string; icon: IconName; group?: bool
   { id: "scheduler", label: tk("Scheduler"), icon: "scheduler" },
   { id: "sounds", label: tk("Notifications & sounds"), icon: "bell", group: true },
   { id: "security", label: tk("Security & antivirus"), icon: "shield" },
+  { id: "diagnostics", label: tk("Diagnostics Center"), icon: "activity" },
   { id: "advanced", label: tk("Advanced"), icon: "options" },
   { id: "shortcuts", label: tk("Keyboard shortcuts"), icon: "list" },
   { id: "about", label: tk("About JDM"), icon: "info" },
@@ -202,35 +203,7 @@ function SectionBody({ id, s }: { id: string; s: Settings }) {
         </>
       );
     case "connection":
-      return (
-        <Group>
-          <Row title={t("HTTP version")} hint={t("HTTP/1.1 opens one TCP connection per segment — fastest for bulk transfers")}>
-            <Select
-              label={t("HTTP version")}
-              value={s.connection.httpVersion}
-              onChange={(v) => save({ connection: { httpVersion: v } })}
-              options={[
-                { value: "http1", label: "HTTP/1.1" },
-                { value: "auto", label: t("Automatic (HTTP/2)") },
-                { value: "http3", label: t("HTTP/3 (experimental)") },
-              ]}
-              width={210}
-            />
-          </Row>
-          <Row title={t("Connect timeout")}>
-            <NumberField value={s.connection.connectTimeoutSecs} min={1} max={300} suffix="s" label={t("Connect timeout")} onCommit={(v) => save({ connection: { connectTimeoutSecs: v } })} width={90} />
-          </Row>
-          <Row title={t("Read timeout")}>
-            <NumberField value={s.connection.readTimeoutSecs} min={1} max={600} suffix="s" label={t("Read timeout")} onCommit={(v) => save({ connection: { readTimeoutSecs: v } })} width={90} />
-          </Row>
-          <Row title={t("Connections per server")} hint={t("0 = no limit; JDM also learns limits servers enforce")}>
-            <NumberField value={s.connection.maxConnectionsPerHost} min={0} max={64} label={t("Connections per server")} onCommit={(v) => save({ connection: { maxConnectionsPerHost: v } })} width={90} />
-          </Row>
-          <Row title={t("User agent")} hint={t("Empty = a current Chrome user agent")}>
-            <TextField value={s.connection.userAgent} onCommit={(v) => save({ connection: { userAgent: v } })} label={t("User agent")} mono placeholder={t("Default")} />
-          </Row>
-        </Group>
-      );
+      return <ConnectionSection s={s} />;
     case "proxy":
       return (
         <Group>
@@ -391,6 +364,8 @@ function SectionBody({ id, s }: { id: string; s: Settings }) {
           </Row>
         </Group>
       );
+    case "diagnostics":
+      return <DiagnosticsSection />;
     case "advanced":
       return <Advanced s={s} />;
     case "shortcuts":
@@ -425,6 +400,7 @@ function Appearance({ s }: { s: Settings }) {
   const themes = [
     ["light", t("Light"), "pv-light"],
     ["dark", t("Dark"), "pv-dark"],
+    ["amoled", t("AMOLED"), "pv-amoled"],
     ["glass", t("Liquid Glass"), "pv-glass"],
     ["system", t("Match system"), "pv-sys"],
   ] as const;
@@ -709,6 +685,28 @@ function SpeedQueues({ s }: { s: Settings }) {
             width={150}
           />
         </Row>
+        <Row title={t("Listen port")} hint={t("0 = automatic port (takes effect on next JTM session)")}>
+          <NumberField
+            value={s.downloads.torrentListenPort ?? 0}
+            min={0}
+            max={65535}
+            label={t("Listen port")}
+            onCommit={(v) => save({ downloads: { torrentListenPort: v } })}
+            width={110}
+          />
+        </Row>
+        <Toggle
+          title={t("UPnP port forwarding")}
+          hint={t("Ask the router to forward the BitTorrent port automatically")}
+          value={s.downloads.torrentEnableUpnp ?? true}
+          onChange={(v) => save({ downloads: { torrentEnableUpnp: v } })}
+        />
+        <Toggle
+          title={t("DHT peer discovery")}
+          hint={t("Find BitTorrent peers without relying only on trackers")}
+          value={s.downloads.torrentEnableDht ?? true}
+          onChange={(v) => save({ downloads: { torrentEnableDht: v } })}
+        />
       </Group>
       <Group title={t("Queues")}>
         {queues.map((q) => (
@@ -1031,8 +1029,194 @@ function SchedulerShortcut() {
   );
 }
 
+function ConnectionSection({ s }: { s: Settings }) {
+  const [ifaces, setIfaces] = useState<NetworkInterfaceInfo[]>([]);
+  useEffect(() => {
+    void api.listNetworkInterfaces().then(setIfaces, () => undefined);
+  }, []);
+  const currentBind = s.connection.bindInterface ?? "";
+  const ifaceOptions = [
+    { value: "", label: t("System default") },
+    ...ifaces
+      .filter((i) => !i.is_loopback && (i.ipv4.length > 0 || i.ipv6.length > 0))
+      .map((i) => {
+        const addr = i.ipv4[0] ?? i.ipv6[0];
+        return {
+          value: i.name,
+          label: `${i.name}${addr ? ` (${addr})` : ""}`,
+        };
+      }),
+    ...(currentBind && !ifaces.some((i) => i.name === currentBind) ? [{ value: currentBind, label: currentBind }] : []),
+  ];
+  return (
+    <Group>
+      <Row title={t("HTTP version")} hint={t("HTTP/1.1 opens one TCP connection per segment — fastest for bulk transfers")}>
+        <Select
+          label={t("HTTP version")}
+          value={s.connection.httpVersion}
+          onChange={(v) => save({ connection: { httpVersion: v } })}
+          options={[
+            { value: "http1", label: "HTTP/1.1" },
+            { value: "auto", label: t("Automatic (HTTP/2)") },
+            { value: "http3", label: t("HTTP/3 (experimental)") },
+          ]}
+          width={210}
+        />
+      </Row>
+      <Toggle
+        title={t("Adaptive connections")}
+        hint={t("Dynamically adjusts connections based on throughput, latency and disk speed")}
+        value={s.connection.adaptiveConnections ?? true}
+        onChange={(v) => save({ connection: { adaptiveConnections: v } })}
+      />
+      <Row title={t("Network interface")} hint={t("Bind outbound connections to a specific adapter (OS routing rules still apply)")}>
+        <Select
+          label={t("Network interface")}
+          value={currentBind}
+          onChange={(v) => save({ connection: { bindInterface: v } })}
+          options={ifaceOptions}
+          width={240}
+        />
+      </Row>
+      <Row title={t("Connect timeout")}>
+        <NumberField value={s.connection.connectTimeoutSecs} min={1} max={300} suffix="s" label={t("Connect timeout")} onCommit={(v) => save({ connection: { connectTimeoutSecs: v } })} width={90} />
+      </Row>
+      <Row title={t("Read timeout")}>
+        <NumberField value={s.connection.readTimeoutSecs} min={1} max={600} suffix="s" label={t("Read timeout")} onCommit={(v) => save({ connection: { readTimeoutSecs: v } })} width={90} />
+      </Row>
+      <Row title={t("Connections per server")} hint={t("0 = no limit; JDM also learns limits servers enforce")}>
+        <NumberField value={s.connection.maxConnectionsPerHost} min={0} max={64} label={t("Connections per server")} onCommit={(v) => save({ connection: { maxConnectionsPerHost: v } })} width={90} />
+      </Row>
+      <Row title={t("User agent")} hint={t("Empty = a current Chrome user agent")}>
+        <TextField value={s.connection.userAgent} onCommit={(v) => save({ connection: { userAgent: v } })} label={t("User agent")} mono placeholder={t("Default")} />
+      </Row>
+    </Group>
+  );
+}
+
+function DiagnosticsSection() {
+  const [snap, setSnap] = useState<DiagnosticsSnapshot | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setBusy(true);
+    const d = await attempt(api.diagnosticsSnapshot(), t("Export failed"));
+    if (d) setSnap(d);
+    setBusy(false);
+  };
+  useEffect(() => {
+    void load();
+  }, []);
+  const exportZip = async () => {
+    const date = new Date().toISOString().slice(0, 10);
+    const path = await pickSavePath(`jenzo-diagnostics-${date}.zip`, [{ name: "Zip", extensions: ["zip"] }]);
+    if (!path) return;
+    if (await attempt(api.exportDiagnostics(path).then(() => true), t("Export failed"))) {
+      toast(t("Exported"), { kind: "success", body: path });
+    }
+  };
+  return (
+    <>
+      <p className="lead">{t("Real-time engine, security vault, SQLite, network and automation health — secrets are never shown.")}</p>
+      <div className="inline" style={{ marginBottom: 14, gap: 8 }}>
+        <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void load()}>
+          <Icon name="refresh-url" size={14} /> {t("Refresh")}
+        </button>
+        <button type="button" className="btn btn--sm btn--primary" onClick={() => void exportZip()}>
+          <Icon name="export" size={14} /> {t("Export…")}
+        </button>
+      </div>
+      {snap && (
+        <>
+          <Group title={t("Security & storage")}>
+            <Row title={t("Credential vault")} hint={snap.secretStoreBackend}>
+              <span className="badge badge--success">{snap.portable ? t("Portable") : t("Installed")}</span>
+            </Row>
+            <Row
+              title={t("SQLite database")}
+              hint={t("Schema v{version} · {backups} backups · {size}", {
+                version: snap.dbSchemaVersion,
+                backups: snap.dbBackupCount,
+                size: formatBytes(snap.dbSizeBytes),
+              })}
+            >
+              <span className={`badge ${snap.dbRecoveredFromCorruption ? "badge--warning" : "badge--success"}`}>
+                {snap.dbRecoveredFromCorruption ? t("Recovered from backup") : t("Healthy")}
+              </span>
+            </Row>
+            <Row title={t("Browser IPC bridge")} hint={snap.ipcPort ? t("Port {port}", { port: snap.ipcPort }) : t("Inactive")}>
+              <span className={`badge ${snap.ipcPort ? "badge--success" : ""}`}>
+                {snap.ipcPort ? t("Ready") : t("Inactive")}
+              </span>
+            </Row>
+            <Row
+              title={t("Local API & CLI")}
+              hint={snap.localApiPort ? t("Listening on 127.0.0.1:{port}", { port: snap.localApiPort }) : t("Stopped")}
+            >
+              <span className={`badge ${snap.localApiRunning ? "badge--success" : ""}`}>
+                {snap.localApiRunning ? t("Running") : t("Stopped")}
+              </span>
+            </Row>
+          </Group>
+          <Group title={t("Network & engine")}>
+            <Row title={t("Adaptive connections")} hint={snap.bindInterface || t("System default")}>
+              <span className={`badge ${snap.adaptiveConnections ? "badge--accent" : ""}`}>
+                {snap.adaptiveConnections ? t("Ready") : t("Off")}
+              </span>
+            </Row>
+            <Row
+              title={t("Portable mode")}
+              hint={`${snap.os}/${snap.arch} · v${snap.version} · ${snap.dataDir}`}
+            >
+              <span className="badge">{snap.portable ? t("Portable") : t("Installed")}</span>
+            </Row>
+            <Row title={t("Automation activity")} hint={`${snap.automationRulesCount} / ${snap.rssFeedsCount} RSS`}>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={async () => {
+                  const n = await attempt(api.pollRssFeedsNow(), t("Export failed"));
+                  if (n != null) {
+                    toast(t("{count} downloads imported", { count: n }), { kind: "info" });
+                    void load();
+                  }
+                }}
+              >
+                <Icon name="refresh-url" size={14} /> {t("Poll RSS now")}
+              </button>
+            </Row>
+          </Group>
+          <Group title={t("Recent logs (redacted)")}>
+            <div className="srow srow--actions">
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={!snap.recentLogLines.length}
+                onClick={async () => {
+                  if (await copyText(snap.recentLogLines.join("\n"))) {
+                    toast(t("Copied"), { kind: "success", ms: 1600 });
+                  }
+                }}
+              >
+                <Icon name="copy" size={13} /> {t("Copy link")}
+              </button>
+            </div>
+            <pre className="diag-log selectable">
+              {snap.recentLogLines.length ? snap.recentLogLines.join("\n") : t("No log entries yet.")}
+            </pre>
+          </Group>
+        </>
+      )}
+    </>
+  );
+}
+
 function Advanced({ s }: { s: Settings }) {
   const dataDir = useApp((st) => st.dataDir);
+  const [apiStatus, setApiStatus] = useState<LocalApiStatus | null>(null);
+  const [freshToken, setFreshToken] = useState<CreatedApiToken | null>(null);
+  useEffect(() => {
+    void api.localApiStatus().then(setApiStatus, () => undefined);
+  }, [s.localApi?.enabled, s.localApi?.tokens?.length]);
   const date = new Date().toISOString().slice(0, 10);
   const json = [{ name: "JSON", extensions: ["json"] }];
   const exp = async (kind: "list" | "settings" | "diagnostics") => {
@@ -1108,6 +1292,71 @@ function Advanced({ s }: { s: Settings }) {
             {t("Start")}
           </button>
         </Row>
+      </Group>
+      <Group title={t("Local API & CLI")}>
+        <Toggle
+          title={t("Enable localhost API")}
+          hint={t("Allows the jdm CLI and opt-in MCP tools to talk to JDM on 127.0.0.1 using scoped tokens")}
+          value={Boolean(s.localApi?.enabled)}
+          onChange={(v) => save({ localApi: { enabled: v } })}
+        />
+        <Row
+          title={t("API status")}
+          hint={apiStatus?.port ? t("Listening on 127.0.0.1:{port}", { port: apiStatus.port }) : t("Stopped")}
+        >
+          <button
+            type="button"
+            className="btn btn--sm btn--primary"
+            onClick={async () => {
+              const created = await attempt(
+                api.createApiToken(`cli-${new Date().toISOString().slice(0, 10)}`, ["read", "downloads:write", "models"], true),
+                t("Export failed"),
+              );
+              if (created) setFreshToken(created);
+            }}
+          >
+            <Icon name="plus" size={14} /> {t("Create CLI token")}
+          </button>
+        </Row>
+        {freshToken && (
+          <div className="srow" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+            <div className="t-small text-secondary">{t("Copy this token now — JDM only stores its SHA-256 hash.")}</div>
+            <div className="inline" style={{ gap: 8 }}>
+              <code className="t-mono selectable ellipsis" style={{ flex: 1, padding: "6px 8px", borderRadius: 6, background: "var(--surface-sunken)" }}>
+                {freshToken.token}
+              </code>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={async () => {
+                  if (await copyText(freshToken.token)) toast(t("Copied"), { kind: "success", ms: 1600 });
+                }}
+              >
+                <Icon name="copy" size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+        {(s.localApi?.tokens?.length ?? 0) === 0 ? (
+          <div className="srow">
+            <span className="t-small text-tertiary">{t("No active API tokens yet.")}</span>
+          </div>
+        ) : (
+          (s.localApi?.tokens ?? []).map((tok) => (
+            <Row key={tok.id} title={tok.name} hint={tok.scopes.join(" · ")}>
+              <button
+                type="button"
+                className="btn btn--sm btn--ghost"
+                onClick={async () => {
+                  const ok = await attempt(api.revokeApiToken(tok.id), t("Export failed"));
+                  if (ok) toast(t("Token revoked"), { kind: "info", ms: 1800 });
+                }}
+              >
+                {t("Revoke")}
+              </button>
+            </Row>
+          ))
+        )}
       </Group>
     </>
   );

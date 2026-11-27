@@ -113,6 +113,7 @@ function Preferences() {
           [
             ["light", t("Light"), "pv-light"],
             ["dark", t("Dark"), "pv-dark"],
+            ["amoled", t("AMOLED"), "pv-amoled"],
             ["glass", t("Liquid Glass"), "pv-glass"],
             ["system", t("Match system"), "pv-sys"],
           ] as const

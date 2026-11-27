@@ -1,6 +1,6 @@
 # Implementation Progress Tracker
 
-> Active development branch: `feat/jdm-v1.9-ecosystem` (branched from `feat/jdm-v1.8-hyperspeed-engine` at `b4b711d`; `main` remains at `49ed23a` / `v1.6.1`).
+> Active development branch: `feat/jdm-v2.0-suite-polish` (branched from `feat/jdm-v1.9-ecosystem` at `f946641`; `main` remains at `49ed23a` / `v1.6.1`).
 
 ## Phase 0 — Engineering Audit & Baseline
 - [x] Full recursive source inspection across all 7 Rust crates, Tauri shell, React 19 UI, MV3 extensions, packaging, and CI workflows.
@@ -41,6 +41,10 @@
 - [x] **Versioned Scoped Local API (`jenzo-core/src/api.rs`):** Opt-in localhost-only (`127.0.0.1`) `/api/v1/*` REST + sanitized SSE stream + OpenAPI 3.1.0 spec with SHA-256-hashed scoped tokens (`read`, `downloads:write`, `models`, `admin`), anti-CSRF `Origin`/`Host` checks, `429` rate limiting, managed-dir scoping, and zero-secret DTOs.
 - [x] **Official CLI (`jdm`) & Safe Opt-In MCP Server (`crates/jenzo-cli`):** Standalone lightweight binary controlling JDM over the Scoped Local API plus `jdm mcp` (JSON-RPC 2.0 stdio server exposing 8 strictly safe tools with zero credential/shell/settings access).
 - [x] **Tauri & Security Integration:** Wired 9 new Tauri commands (`commands.rs`, `main.rs`) and hardened `Settings::sanitize_imported()` to strip imported Local API tokens and private webhook URLs.
+- [x] **Verification (`v1.9.0`, commit `f946641`):** `358/358` Rust workspace tests, `73/73` App, `57/57` Extension, `0` Clippy warnings, `jdm.exe` (`1.9.0`) release build & live `jdm mcp` stdio handshake verified.
 
-## Upcoming Phases
-- [ ] **Phase 4 (`v2.0.0`):** AMOLED theme, Diagnostics Center UI, JTM real telemetry, store-ready extensions, Winget/Scoop/Homebrew/Linux packaging.
+## Phase 4 — Jenzo Download Suite Polish & Distribution (`v2.0.0`)
+- [x] **JTM BitTorrent Telemetry & Controls (`jenzo-torrent`, `jenzo-core`, `BottomPane.tsx`, `SettingsSheet.tsx`):** Fixed `TorrentProgress` JSON contract mismatch, exposed real `librqbit` v9 peer breakdown (`live`, `seen`, `connecting`, `queued`, `dead`, `tcp`, `utp`), per-file `fileProgress` bars, `TorrentSessionConfig` (Listen port, UPnP, DHT), `update_torrent_files`, and RSS `magnet:` auto-routing into JTM.
+- [x] **AMOLED Theme, Diagnostics Center & v1.8–v1.9 Settings UI (`tokens.css`, `sheets.css`, `SettingsSheet.tsx`, `Onboarding.tsx`, all 10 locales):** True `#000000` AMOLED theme, zero-secret in-app Diagnostics Center (`diagnostics_snapshot` with defensively redacted log tail), adaptive connections & network interface controls, Local API & CLI opt-in token manager, and full 10-language coverage (including Arabic RTL).
+- [x] **Browser Extension 2.0 Privacy & Store Readiness (`extension/`):** Added configurable `cookieTransferMode` (`all` / `allowlist` / `off`) + `cookieAllowedDomains` in Extension Options with unit tests, plus `extension/STORE_SUBMISSION.md`.
+- [x] **Packaging & Release Artifacts (`packaging/`, `make-portable.ps1`, `site/index.html`):** Added Winget, Scoop, and Homebrew Cask manifests + `packaging/README.md`, bundled `jdm.exe` into Windows Portable builds, aligned `site/index.html` benchmark references, and bumped suite manifests to `2.0.0`.

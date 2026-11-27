@@ -118,6 +118,8 @@ pub enum Theme {
     Light,
     #[serde(alias = "liquid-glass", alias = "liquidglass")]
     Glass,
+    #[serde(alias = "oled", alias = "pure-black")]
+    Amoled,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -232,6 +234,12 @@ pub struct Downloads {
     pub seed_ratio_limit: f64,
     /// JTM: upload speed limit in bytes/s (0 = unlimited).
     pub upload_speed_limit: u64,
+    /// JTM: TCP listen port (`0` = automatic OS-assigned port).
+    pub torrent_listen_port: u16,
+    /// JTM: automatic UPnP IGD port forwarding on the router.
+    pub torrent_enable_upnp: bool,
+    /// JTM: Mainline DHT peer discovery.
+    pub torrent_enable_dht: bool,
     /// Smart folder routing rules by file size or domain.
     pub smart_rules: Vec<SmartRouteRule>,
     /// Night Turbo mode toggle (uncaps speed, starts queues, sets completion action).
@@ -257,6 +265,9 @@ impl Default for Downloads {
             stop_seeding_on_complete: true,
             seed_ratio_limit: 0.0,
             upload_speed_limit: 0,
+            torrent_listen_port: 0,
+            torrent_enable_upnp: true,
+            torrent_enable_dht: true,
             smart_rules: Vec::new(),
             night_turbo: false,
             peak_speed_bps: 0,

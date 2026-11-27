@@ -64,6 +64,20 @@
           <p class="muted small">On these sites the video button asks the app for available formats.</p>
           <textarea id="videoSites" rows="3" spellcheck="false"></textarea>
         </section>
+        <section class="field">
+          <label for="cookieTransferMode">Cookie transfer privacy policy</label>
+          <p class="muted small">Control when browser session cookies are forwarded to JDM for authenticated downloads.</p>
+          <select id="cookieTransferMode">
+            <option value="all">All captured sites (SameSite-safe)</option>
+            <option value="allowlist">Only allowed domains below</option>
+            <option value="off">Never forward browser cookies</option>
+          </select>
+        </section>
+        <section class="field">
+          <label for="cookieAllowedDomains">Allowed cookie domains (when “Only allowed domains” is active)</label>
+          <p class="muted small">One domain per line, e.g. <code>github.com</code> or <code>huggingface.co</code>.</p>
+          <textarea id="cookieAllowedDomains" rows="3" spellcheck="false"></textarea>
+        </section>
         <footer class="actions">
           <span id="status" class="muted small" role="status"></span>
           <span class="spacer"></span>

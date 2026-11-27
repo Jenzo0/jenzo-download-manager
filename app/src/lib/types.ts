@@ -90,9 +90,86 @@ export interface TorrentProgressInfo {
   uploadSpeed: number;
   peersLive: number;
   peersSeen: number;
+  peersConnecting?: number;
+  peersQueued?: number;
+  peersDead?: number;
+  peersTcp?: number;
+  peersUtp?: number;
+  fileProgress?: number[];
+  downloadedPieces?: number;
+  averagePieceMs?: number | null;
   state: string;
   finished: boolean;
   error?: string | null;
+}
+
+export interface NetworkInterfaceInfo {
+  name: string;
+  ipv4: string[];
+  ipv6: string[];
+  is_loopback: boolean;
+}
+
+export interface AutomationLogEntry {
+  timestampMs: number;
+  kind: string;
+  target: string;
+  detail: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface LocalApiTokenMeta {
+  id: string;
+  name: string;
+  scopes: string[];
+  createdAt: number;
+  lastUsedAt?: number | null;
+}
+
+export interface LocalApiStatus {
+  enabled: boolean;
+  running: boolean;
+  port?: number | null;
+  tokenCount: number;
+}
+
+export interface CreatedApiToken {
+  id: string;
+  name: string;
+  scopes: string[];
+  token: string;
+}
+
+export interface DiagnosticsSnapshot {
+  version: string;
+  os: string;
+  arch: string;
+  portable: boolean;
+  dataDir: string;
+  secretStoreBackend: string;
+  hasHfToken: boolean;
+  hasProxyPassword: boolean;
+  dbSchemaVersion: number;
+  dbRecoveredFromCorruption: boolean;
+  dbBackupCount: number;
+  dbSizeBytes: number;
+  ipcPort?: number | null;
+  localApiEnabled: boolean;
+  localApiRunning: boolean;
+  localApiPort?: number | null;
+  localApiTokenCount: number;
+  totalDownloads: number;
+  activeDownloads: number;
+  failedDownloads: number;
+  torrentSessionActive: boolean;
+  adaptiveConnections: boolean;
+  bindInterface: string;
+  automationRulesCount: number;
+  rssFeedsCount: number;
+  recentAutomationLogs: AutomationLogEntry[];
+  networkInterfaces: NetworkInterfaceInfo[];
+  recentLogLines: string[];
 }
 
 export interface ItemDetails {
@@ -194,7 +271,7 @@ export type GrabberEvent =
   | { type: "pageError"; url: string; error: string }
   | { type: "finished"; pages: number; files: number; cancelled: boolean };
 
-export type Theme = "system" | "dark" | "light" | "glass";
+export type Theme = "system" | "dark" | "light" | "glass" | "amoled";
 export type ConflictAction = "ask" | "rename" | "overwrite" | "resume";
 
 export interface SmartRouteRule {
@@ -255,6 +332,9 @@ export interface Settings {
     stopSeedingOnComplete?: boolean;
     seedRatioLimit?: number;
     uploadSpeedLimit?: number;
+    torrentListenPort?: number;
+    torrentEnableUpnp?: boolean;
+    torrentEnableDht?: boolean;
     smartRules?: SmartRouteRule[];
     nightTurbo?: boolean;
     peakSpeedBps?: number;
@@ -265,6 +345,8 @@ export interface Settings {
     readTimeoutSecs: number;
     httpVersion: "http1" | "auto" | "http3";
     maxConnectionsPerHost: number;
+    adaptiveConnections?: boolean;
+    bindInterface?: string;
   };
   proxy: {
     mode: "none" | "system" | "http" | "socks5";
@@ -320,6 +402,11 @@ export interface Settings {
     token: string;
     /** "" = Models in the download folder. */
     folder: string;
+  };
+  localApi?: {
+    enabled?: boolean;
+    port?: number;
+    tokens?: LocalApiTokenMeta[];
   };
   shortcuts: Record<string, string>;
   onboardingDone: boolean;

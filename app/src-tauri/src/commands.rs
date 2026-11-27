@@ -1186,3 +1186,24 @@ pub async fn automation_logs(
 pub async fn poll_rss_feeds_now(core: State<'_, Core>) -> CmdResult<usize> {
     Ok(core.poll_rss_feeds_now().await)
 }
+
+#[tauri::command]
+pub async fn diagnostics_snapshot(
+    core: State<'_, Core>,
+) -> CmdResult<jenzo_core::DiagnosticsSnapshot> {
+    let core = core.inner().clone();
+    tokio::task::spawn_blocking(move || core.diagnostics_snapshot())
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn update_torrent_files(
+    core: State<'_, Core>,
+    id: String,
+    only_files: Vec<usize>,
+) -> CmdResult<()> {
+    core.update_torrent_files(&id, only_files)
+        .await
+        .map_err(err)
+}

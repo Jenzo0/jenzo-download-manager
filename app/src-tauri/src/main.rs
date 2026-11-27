@@ -297,6 +297,8 @@ fn main() {
             commands::local_api_status,
             commands::automation_logs,
             commands::poll_rss_feeds_now,
+            commands::diagnostics_snapshot,
+            commands::update_torrent_files,
             updates::check_update,
             updates::install_update,
         ])
@@ -408,7 +410,9 @@ fn windows_build() -> Option<u32> {
 fn mica_dark(theme: jenzo_core::settings::Theme, system: Option<tauri::Theme>) -> bool {
     match theme {
         jenzo_core::settings::Theme::Light => false,
-        jenzo_core::settings::Theme::Dark | jenzo_core::settings::Theme::Glass => true,
+        jenzo_core::settings::Theme::Dark
+        | jenzo_core::settings::Theme::Glass
+        | jenzo_core::settings::Theme::Amoled => true,
         jenzo_core::settings::Theme::System => !matches!(system, Some(tauri::Theme::Light)),
     }
 }

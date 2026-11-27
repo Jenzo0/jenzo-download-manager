@@ -542,7 +542,7 @@ function details(id: string): ItemDetails | null {
       : null,
     torrentProgress: isTorrent
       ? {
-          state: "live",
+          state: "downloading",
           downloadedBytes: item.downloaded,
           uploadedBytes: Math.round(item.downloaded * 0.42),
           totalBytes: item.size ?? 0,
@@ -550,6 +550,16 @@ function details(id: string): ItemDetails | null {
           uploadSpeed: 1.85 * MB,
           peersLive: 28,
           peersSeen: 64,
+          peersConnecting: 5,
+          peersQueued: 12,
+          peersDead: 4,
+          peersTcp: 22,
+          peersUtp: 6,
+          fileProgress: tInfo
+            ? tInfo.files.map((f) => Math.round(f.size * Math.min(1, item.downloaded / Math.max(1, item.size ?? 1))))
+            : [],
+          downloadedPieces: 184,
+          averagePieceMs: 142,
           finished: item.status === "completed",
         }
       : null,
@@ -1196,6 +1206,72 @@ const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     return String(path).replace(/\.[^.]+$/, "");
   },
   boost_torrent_trackers: async () => 15,
+  update_torrent_files: async () => undefined,
+  list_network_interfaces: async () => [
+    { name: "Ethernet", ipv4: ["192.168.1.50"], ipv6: [], is_loopback: false },
+    { name: "Wi-Fi", ipv4: ["192.168.1.88"], ipv6: [], is_loopback: false },
+  ],
+  local_api_status: async () => ({
+    enabled: Boolean(settings.localApi?.enabled),
+    running: Boolean(settings.localApi?.enabled),
+    port: settings.localApi?.enabled ? 38991 : null,
+    tokenCount: settings.localApi?.tokens?.length ?? 0,
+  }),
+  create_api_token: async ({ name, scopes }) => {
+    const id = `tok-${Date.now()}`;
+    const meta = { id, name: String(name || "CLI"), scopes: (scopes as string[]) ?? ["read"], createdAt: Date.now() };
+    settings.localApi = {
+      enabled: settings.localApi?.enabled ?? false,
+      port: settings.localApi?.port ?? 0,
+      tokens: [...(settings.localApi?.tokens ?? []), meta],
+    };
+    emit({ type: "settingsChanged", payload: structuredClone(settings) });
+    return { id, name: meta.name, scopes: meta.scopes, token: `jdm_demo_${id}` };
+  },
+  revoke_api_token: async ({ id }) => {
+    if (!settings.localApi) return false;
+    settings.localApi.tokens = (settings.localApi.tokens ?? []).filter((t) => t.id !== id);
+    emit({ type: "settingsChanged", payload: structuredClone(settings) });
+    return true;
+  },
+  automation_logs: async () => [],
+  poll_rss_feeds_now: async () => 0,
+  diagnostics_snapshot: async () => ({
+    version: "2.0.0",
+    os: "windows",
+    arch: "x86_64",
+    portable: true,
+    dataDir: "C:\\Users\\you\\AppData\\Roaming\\Jenzo",
+    secretStoreBackend: "portable-dpapi",
+    hasHfToken: false,
+    hasProxyPassword: false,
+    dbSchemaVersion: 2,
+    dbRecoveredFromCorruption: false,
+    dbBackupCount: 2,
+    dbSizeBytes: 184320,
+    ipcPort: 49210,
+    localApiEnabled: Boolean(settings.localApi?.enabled),
+    localApiRunning: Boolean(settings.localApi?.enabled),
+    localApiPort: settings.localApi?.enabled ? 38991 : null,
+    localApiTokenCount: settings.localApi?.tokens?.length ?? 0,
+    totalDownloads: Object.values(items).filter((i) => !i.trashed).length,
+    activeDownloads: Object.values(items).filter((i) => !i.trashed && i.status === "downloading").length,
+    failedDownloads: Object.values(items).filter((i) => !i.trashed && i.status === "failed").length,
+    torrentSessionActive: true,
+    adaptiveConnections: settings.connection.adaptiveConnections ?? true,
+    bindInterface: settings.connection.bindInterface ?? "",
+    automationRulesCount: 0,
+    rssFeedsCount: 0,
+    recentAutomationLogs: [],
+    networkInterfaces: [
+      { name: "Ethernet", ipv4: ["192.168.1.50"], ipv6: [], is_loopback: false },
+      { name: "Wi-Fi", ipv4: ["192.168.1.88"], ipv6: [], is_loopback: false },
+    ],
+    recentLogLines: [
+      "INFO jenzo_core: startup complete (schema v2, vault=portable-dpapi)",
+      "INFO jenzo_core::ipc: loopback browser bridge listening on 127.0.0.1:49210",
+    ],
+  }),
 };
 
 function setQueue(id: string, running: boolean) {

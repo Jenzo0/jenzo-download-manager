@@ -591,19 +591,6 @@ impl Core {
                                 };
                                 match new_entries {
                                     Ok(matched) if !matched.is_empty() => {
-                                        let count = matched.len();
-                                        let items: Vec<NewItem> = matched
-                                            .into_iter()
-                                            .map(|e| NewItem {
-                                                url: e.url,
-                                                save_dir: rule.save_dir.clone(),
-                                                description: format!(
-                                                    "RSS ({}): {}",
-                                                    rule.name, e.title
-                                                ),
-                                                ..NewItem::default()
-                                            })
-                                            .collect();
                                         let mode = if let Some(ref qid) = rule.queue_id {
                                             StartMode::Queue(qid.clone())
                                         } else if rule.auto_start {
@@ -611,26 +598,70 @@ impl Core {
                                         } else {
                                             StartMode::Later
                                         };
-                                        match self.add_items(items, mode) {
-                                            Ok(_) => {
-                                                total_queued += count;
-                                                self.record_automation(
-                                                    "rss",
-                                                    &rule.name,
-                                                    &rule.feed_url,
-                                                    true,
-                                                    format!("Queued {count} new item(s)"),
-                                                );
+                                        let mut direct_items = Vec::new();
+                                        let mut queued_here = 0usize;
+                                        for e in matched {
+                                            if e.url
+                                                .trim()
+                                                .to_ascii_lowercase()
+                                                .starts_with("magnet:")
+                                            {
+                                                let name = if e.title.trim().is_empty() {
+                                                    "RSS Torrent".to_string()
+                                                } else {
+                                                    e.title.clone()
+                                                };
+                                                let src = jenzo_torrent::TorrentSource::Url(e.url);
+                                                if self
+                                                    .add_torrent(
+                                                        src,
+                                                        name,
+                                                        None,
+                                                        None,
+                                                        rule.save_dir.clone(),
+                                                        None,
+                                                        mode.clone(),
+                                                    )
+                                                    .is_ok()
+                                                {
+                                                    queued_here += 1;
+                                                }
+                                            } else {
+                                                direct_items.push(NewItem {
+                                                    url: e.url,
+                                                    save_dir: rule.save_dir.clone(),
+                                                    description: format!(
+                                                        "RSS ({}): {}",
+                                                        rule.name, e.title
+                                                    ),
+                                                    ..NewItem::default()
+                                                });
                                             }
-                                            Err(e) => {
-                                                self.record_automation(
-                                                    "rss",
-                                                    &rule.name,
-                                                    &rule.feed_url,
-                                                    false,
-                                                    e.to_string(),
-                                                );
+                                        }
+                                        if !direct_items.is_empty() {
+                                            let n = direct_items.len();
+                                            match self.add_items(direct_items, mode) {
+                                                Ok(_) => queued_here += n,
+                                                Err(e) => {
+                                                    self.record_automation(
+                                                        "rss",
+                                                        &rule.name,
+                                                        &rule.feed_url,
+                                                        false,
+                                                        e.to_string(),
+                                                    );
+                                                }
                                             }
+                                        }
+                                        if queued_here > 0 {
+                                            total_queued += queued_here;
+                                            self.record_automation(
+                                                "rss",
+                                                &rule.name,
+                                                &rule.feed_url,
+                                                true,
+                                                format!("Queued {queued_here} new item(s)"),
+                                            );
                                         }
                                     }
                                     Ok(_) => {}
@@ -1606,13 +1637,24 @@ impl Core {
 
     pub(crate) async fn torrent_engine(&self) -> Result<&jenzo_torrent::TorrentEngine> {
         let data_dir = self.0.data_dir.clone();
-        let default_dir = self.settings().downloads.default_dir;
+        let dl = self.settings().downloads;
+        let default_dir = dl.default_dir;
+        let cfg = jenzo_torrent::TorrentSessionConfig {
+            listen_port: dl.torrent_listen_port,
+            enable_upnp: dl.torrent_enable_upnp,
+            enable_dht: dl.torrent_enable_dht,
+            enable_lsd: true,
+        };
         let engine = self
             .0
             .torrent
             .get_or_try_init(|| async move {
-                jenzo_torrent::TorrentEngine::start(&data_dir.join("torrent-session"), default_dir)
-                    .await
+                jenzo_torrent::TorrentEngine::start_with_config(
+                    &data_dir.join("torrent-session"),
+                    default_dir,
+                    cfg,
+                )
+                .await
             })
             .await?;
         let s = self.settings();
@@ -1628,6 +1670,27 @@ impl Core {
         };
         engine.set_limits(global, up);
         Ok(engine)
+    }
+
+    /// Update selected file indices for an active or paused torrent item live.
+    pub async fn update_torrent_files(&self, id: &str, only_files: Vec<usize>) -> Result<()> {
+        if only_files.is_empty() {
+            return Err(anyhow!("Select at least one file in the torrent"));
+        }
+        let item = self.item(id).ok_or_else(|| anyhow!("unknown item"))?;
+        if item.kind != ItemKind::Torrent {
+            return Err(anyhow!("Item is not a torrent"));
+        }
+        let hash = jobs::torrent_hash(&item).ok_or_else(|| anyhow!("Torrent not initialized"))?;
+        let engine = self.torrent_engine().await?;
+        let set: HashSet<usize> = only_files.iter().copied().collect();
+        engine.update_only_files(&hash, &set).await?;
+        self.with_item(id, |i| {
+            if let Some(obj) = i.request.as_mut().and_then(|r| r.as_object_mut()) {
+                obj.insert("onlyFiles".into(), serde_json::json!(only_files));
+            }
+        });
+        Ok(())
     }
 
     /// Curated fast public BitTorrent trackers for one-click JTM Tracker Boost.
@@ -1949,6 +2012,70 @@ impl Core {
         self.replace_settings(s)
     }
 
+    /// Sanitized, zero-secret health & telemetry snapshot for the in-app Diagnostics Center.
+    pub fn diagnostics_snapshot(&self) -> DiagnosticsSnapshot {
+        let s = self.settings();
+        let (total_downloads, active_downloads, failed_downloads) = {
+            let st = self.0.state.lock();
+            let mut total = 0usize;
+            let mut active = 0usize;
+            let mut failed = 0usize;
+            for item in st.items.values().filter(|i| !i.trashed) {
+                total += 1;
+                if item.status.is_active() {
+                    active += 1;
+                } else if item.status == Status::Failed {
+                    failed += 1;
+                }
+            }
+            (total, active, failed)
+        };
+        let backups_dir = self.0.data_dir.join("backups");
+        let db_backup_count = std::fs::read_dir(&backups_dir)
+            .ok()
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| {
+                        e.path()
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("db"))
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        let local_api_port = self.local_api_port();
+        DiagnosticsSnapshot {
+            version: crate::APP_VERSION.to_string(),
+            os: std::env::consts::OS.to_string(),
+            arch: std::env::consts::ARCH.to_string(),
+            portable: crate::paths::is_portable(),
+            data_dir: self.0.data_dir.to_string_lossy().into_owned(),
+            secret_store_backend: self.0.secrets.backend_name().to_string(),
+            has_hf_token: self.0.secrets.has(crate::secrets::KEY_HF_TOKEN),
+            has_proxy_password: self.0.secrets.has(crate::secrets::KEY_PROXY_PASSWORD),
+            db_schema_version: Db::schema_version(),
+            db_recovered_from_corruption: self.0.db.recovered_from_corruption(),
+            db_backup_count,
+            db_size_bytes: self.0.db.file_size_bytes(),
+            ipc_port: self.ipc_port(),
+            local_api_enabled: s.local_api.enabled,
+            local_api_running: local_api_port.is_some(),
+            local_api_port,
+            local_api_token_count: s.local_api.tokens.len(),
+            total_downloads,
+            active_downloads,
+            failed_downloads,
+            torrent_session_active: self.0.torrent.get().is_some(),
+            adaptive_connections: s.connection.adaptive_connections,
+            bind_interface: s.connection.bind_interface,
+            automation_rules_count: s.automation.rules.len(),
+            rss_feeds_count: s.automation.rss_feeds.len(),
+            recent_automation_logs: self.automation_logs(),
+            network_interfaces: Self::list_network_interfaces(),
+            recent_log_lines: read_sanitized_log_tail(&self.0.data_dir.join("logs"), 40),
+        }
+    }
+
     /// Zip logs, settings (without secrets) and a redacted item summary.
     pub fn export_diagnostics(&self, target: &Path) -> Result<()> {
         use std::io::Write;
@@ -2106,6 +2233,126 @@ fn remove_partial_files(item: &DownloadItem) {
     if item.kind == ItemKind::Video {
         let _ = std::fs::remove_dir_all(jobs::video_temp_dir(item));
     }
+}
+
+/// Sanitized, zero-secret health snapshot rendered in the in-app Diagnostics Center.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsSnapshot {
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub portable: bool,
+    pub data_dir: String,
+    pub secret_store_backend: String,
+    pub has_hf_token: bool,
+    pub has_proxy_password: bool,
+    pub db_schema_version: i64,
+    pub db_recovered_from_corruption: bool,
+    pub db_backup_count: usize,
+    pub db_size_bytes: u64,
+    pub ipc_port: Option<u16>,
+    pub local_api_enabled: bool,
+    pub local_api_running: bool,
+    pub local_api_port: Option<u16>,
+    pub local_api_token_count: usize,
+    pub total_downloads: usize,
+    pub active_downloads: usize,
+    pub failed_downloads: usize,
+    pub torrent_session_active: bool,
+    pub adaptive_connections: bool,
+    pub bind_interface: String,
+    pub automation_rules_count: usize,
+    pub rss_feeds_count: usize,
+    pub recent_automation_logs: Vec<crate::automation::AutomationLogEntry>,
+    pub network_interfaces: Vec<jenzo_engine::NetworkInterfaceInfo>,
+    pub recent_log_lines: Vec<String>,
+}
+
+/// Reads up to `max_lines` from the most recent log file in `log_dir`, redacting any
+/// accidental credential-like tokens before returning to the UI.
+fn read_sanitized_log_tail(log_dir: &Path, max_lines: usize) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(log_dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let m = e.metadata().ok()?.modified().ok()?;
+            Some((m, p))
+        })
+        .collect();
+    files.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let Some((_, latest)) = files.first() else {
+        return Vec::new();
+    };
+    let Ok(bytes) = std::fs::read(latest) else {
+        return Vec::new();
+    };
+    // Read at most the final 64 KiB to keep diagnostics instant.
+    let slice = if bytes.len() > 65_536 {
+        &bytes[bytes.len() - 65_536..]
+    } else {
+        &bytes[..]
+    };
+    let text = String::from_utf8_lossy(slice);
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].iter().map(|l| redact_log_line(l)).collect()
+}
+
+fn redact_log_line(line: &str) -> String {
+    let mut out = line.to_string();
+    // Header-style secrets: redact everything following the header name + optional whitespace
+    // through end-of-line (covers multi-cookie `Cookie: a=1; b=2` and `Authorization: Bearer ...`).
+    for header in [
+        "Authorization:",
+        "authorization:",
+        "Proxy-Authorization:",
+        "proxy-authorization:",
+        "Cookie:",
+        "cookie:",
+        "Set-Cookie:",
+        "set-cookie:",
+    ] {
+        if let Some(pos) = out.find(header) {
+            let mut keep = pos + header.len();
+            while out
+                .as_bytes()
+                .get(keep)
+                .is_some_and(|b| *b == b' ' || *b == b'\t')
+            {
+                keep += 1;
+            }
+            if keep < out.len() {
+                out.replace_range(keep.., "[REDACTED]");
+            }
+        }
+    }
+    // Token-prefix secrets anywhere on the line.
+    for needle in ["Bearer ", "jdm_", "hf_"] {
+        while let Some(pos) = out.find(needle) {
+            let keep = pos + needle.len();
+            let rest = &out[keep..];
+            if rest.starts_with("[REDACTED]") {
+                break;
+            }
+            let end = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | ';'))
+                .map(|i| keep + i)
+                .unwrap_or(out.len());
+            if end > keep {
+                out.replace_range(keep..end, "[REDACTED]");
+            } else {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// Extract trackers from a torrent item's magnet URL (`&tr=...`) and any boosted trackers stored in `request`.

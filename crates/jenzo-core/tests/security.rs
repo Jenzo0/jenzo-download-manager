@@ -204,3 +204,54 @@ fn archive_extractor_rejects_traversal_and_bombs() {
     assert!(err.to_string().contains("path traversal"), "{err}");
     assert!(!dir.path().join("outside.txt").exists());
 }
+
+#[tokio::test]
+async fn diagnostics_snapshot_never_exposes_secrets_and_redacts_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::start(CoreOptions {
+        data_dir: dir.path().to_path_buf(),
+        ipc: false,
+        clipboard: false,
+    })
+    .await
+    .unwrap();
+
+    core.update_settings(&serde_json::json!({
+        "huggingFace": { "token": "hf_super_secret_diag_token" },
+        "proxy": { "password": "proxy_diag_password_999" }
+    }))
+    .unwrap();
+
+    let logs_dir = dir.path().join("logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    std::fs::write(
+        logs_dir.join("jenzo.log"),
+        "INFO startup ok\nWARN Authorization: Bearer jdm_secret12345678\nDEBUG Cookie: sid=topsecret\nDEBUG token hf_leaked_token_abc\n",
+    )
+    .unwrap();
+
+    let snap = core.diagnostics_snapshot();
+    assert!(snap.has_hf_token);
+    assert!(snap.has_proxy_password);
+    assert_eq!(snap.db_schema_version, 2);
+    let json = serde_json::to_string(&snap).unwrap();
+    for forbidden in [
+        "hf_super_secret_diag_token",
+        "proxy_diag_password_999",
+        "jdm_secret12345678",
+        "sid=topsecret",
+        "hf_leaked_token_abc",
+    ] {
+        assert!(
+            !json.contains(forbidden),
+            "diagnostics_snapshot leaked '{forbidden}': {json}"
+        );
+    }
+    assert!(
+        snap.recent_log_lines
+            .iter()
+            .any(|l| l.contains("[REDACTED]")),
+        "expected redacted markers in log tail: {:?}",
+        snap.recent_log_lines
+    );
+}

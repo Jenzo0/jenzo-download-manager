@@ -4,6 +4,26 @@ All notable changes, features, visual refinements, and bug fixes for **Jenzo Dow
 
 ---
 
+## [2.0.0] — 2026-11-27
+
+### 🎨 Jenzo Download Suite Polish, JTM Real Telemetry, AMOLED Theme & Packaging
+1. **JTM BitTorrent Telemetry & Network Controls (`jenzo-torrent`, `jenzo-core`, `BottomPane.tsx`, `SettingsSheet.tsx`):**
+   - Fixed the `TorrentProgress` serialization contract mismatch between `jenzo-torrent` and the React UI (`downloadedBytes`, `totalBytes`, `uploadedBytes`, `peersLive`, `peersSeen`) and exposed real `librqbit` v9 swarm telemetry (`peersConnecting`, `peersQueued`, `peersDead`, `peersTcp`, `peersUtp`, `downloadedPieces`, `averagePieceMs`, and per-file `fileProgress` bars).
+   - Added `TorrentSessionConfig` with explicit **Listen port**, **UPnP port forwarding**, and **DHT peer discovery** controls plus `update_torrent_files` for live torrent file selection.
+   - Upgraded RSS automation (`poll_rss_feeds_now`) so matched `magnet:` entries are routed directly into JTM BitTorrent downloads.
+2. **AMOLED Theme, Diagnostics Center & v1.8–v1.9 UI Controls (`tokens.css`, `sheets.css`, `SettingsSheet.tsx`, `Onboarding.tsx`, all 10 locales):**
+   - Added true **AMOLED** (`#000000` canvas, WCAG AAA `19.6:1` primary text, pure-black OLED glass tint) alongside Light, Dark, Liquid Glass, and Match system.
+   - Built an in-app **Diagnostics Center** backed by zero-secret `diagnostics_snapshot` showing Secret Vault mode, SQLite schema v2 health/backups/size, Browser IPC bridge, Local API status, engine adaptive/interface config, automation activity, and defensively redacted log tail.
+   - Wired UI controls for **Adaptive connections**, **Network interface** selector, and **Local API & CLI** opt-in toggle + scoped token creation/revocation across all 10 languages (including full Arabic RTL).
+3. **Browser Extension 2.0 Privacy & Store Readiness (`extension/`):**
+   - Added configurable **Cookie transfer privacy policy** (`All captured sites`, `Only allowed domains`, or `Never forward browser cookies`) in Extension Options with unit tests.
+   - Added `extension/STORE_SUBMISSION.md` covering Chrome Web Store, Edge Add-ons, and Firefox AMO permission disclosures and reproducible builds.
+4. **Distribution Packaging & Portable Suite (`packaging/`, `make-portable.ps1`):**
+   - Added **Winget**, **Scoop**, and **Homebrew Cask** manifest templates + `packaging/README.md`.
+   - Updated `scripts/make-portable.ps1` to bundle `jdm.exe` alongside `jenzo.exe`, `jenzo-native-host.exe`, `portable.txt`, and both MV3 browser extensions.
+
+---
+
 ## [1.9.0] — 2026-11-27
 
 ### 🤖 AI Model Center 2.0, `jdm` CLI, Scoped Local API, Automation & Safe MCP Bridge

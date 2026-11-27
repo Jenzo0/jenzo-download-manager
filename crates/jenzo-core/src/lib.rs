@@ -30,6 +30,7 @@ mod zipdir;
 
 pub use jenzo_engine::metalink::MAX_METALINK_BYTES;
 pub use jenzo_engine::{ChecksumAlgo, NetworkInterfaceInfo};
+pub use manager::DiagnosticsSnapshot;
 
 /// User agent used when neither the browser nor the user supplied one.
 pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";

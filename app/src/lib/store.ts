@@ -217,9 +217,10 @@ export function applyAppearance(s: Settings) {
     const level = Math.max(0, Math.min(100, a.transparencyLevel ?? 75));
     const tRatio = level / 100; // 0 = opaque, 1 = max transparency
     const isLight = theme === "light";
-    const baseRgb = isLight ? "248 249 252" : "22 23 31";
-    const strongRgb = isLight ? "250 250 253" : "20 21 29";
-    const subtleRgb = isLight ? "248 249 252" : "18 19 26";
+    const isAmoled = theme === "amoled";
+    const baseRgb = isLight ? "248 249 252" : isAmoled ? "4 5 8" : "22 23 31";
+    const strongRgb = isLight ? "250 250 253" : isAmoled ? "6 7 10" : "20 21 29";
+    const subtleRgb = isLight ? "248 249 252" : isAmoled ? "3 4 6" : "18 19 26";
     const tintAlpha = (0.95 - tRatio * 0.68).toFixed(2);
     const strongAlpha = (0.98 - tRatio * 0.56).toFixed(2);
     const subtleAlpha = (0.90 - tRatio * 0.72).toFixed(2);
