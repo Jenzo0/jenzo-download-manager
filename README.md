@@ -313,7 +313,7 @@ Installers are written to `target/release/bundle/` (or `../build/target/...` wit
 On Windows, `pwsh scripts/make-portable.ps1` packs the portable ZIP. See [BUILD.md](BUILD.md) for details.
 
 ### Automated Releases (GitHub Actions)
-Pushing a tag such as `v1.6.2` runs [`release.yml`](.github/workflows/release.yml), which builds Windows, Linux,
+Pushing a tag such as `v1.0.1` runs [`release.yml`](.github/workflows/release.yml), which builds Windows, Linux,
 macOS (Apple Silicon + Intel) and both extensions, then uploads everything with checksums to the release.
 A single platform can be rebuilt from **Actions → Release builds → Run workflow**.
 
