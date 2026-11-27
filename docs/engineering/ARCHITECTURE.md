@@ -12,7 +12,7 @@
 | `crates/jenzo-native-host` | Stateless browser Native Messaging stdio ↔ loopback HTTP relay & registry installer | `host`, `ipc`, `framing`, `protocol`, `registration`, `paths` |
 | `crates/jenzo-testserver` | Deterministic local HTTP/1.1 + FTP + HLS/DASH fault-injection server | `server`, `content`, `ftp`, `media`, `options` |
 | `app/src-tauri` (`jenzo-app`) | Tauri v2 desktop shell, tray, per-window capabilities, validated commands, updater | `main`, `commands`, `windows`, `tray`, `integration`, `updates`, `sound`, `i18n` |
-| `app/` | React 19 + TypeScript + Vite 8 + Zustand + Motion + `@tanstack/react-virtual` UI | `views/`, `windows/` (11 standalone windows), `design/` (Liquid Glass tokens), `locales/` (10 languages incl. Arabic RTL) |
+| `app/` | React 19 + TypeScript + Vite 8 + Zustand + Motion + `@tanstack/react-virtual` UI | `views/`, `windows/` (11 standalone windows), `design/` (Liquid Glass tokens), `locales/` (English & Arabic RTL) |
 | `extension/` | MV3 cross-browser extension (Chromium + Firefox) built with esbuild | `src/background/`, `src/content/video-button.ts`, `src/popup/`, `src/options/`, `src/shared/` |
 
 ## Data Flow & Concurrency Model

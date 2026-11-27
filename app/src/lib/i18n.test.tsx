@@ -69,39 +69,46 @@ describe("t()", () => {
   afterEach(() => setLanguage("en"));
 
   it("picks the setting, else the system language, else English", () => {
-    expect(resolveLanguage("de", ["cs-CZ"])).toBe("de");
-    expect(resolveLanguage("", ["pt-BR", "it-IT", "en"])).toBe("it");
-    expect(resolveLanguage("", ["cs"])).toBe("cs");
+    expect(resolveLanguage("ar", ["en-US"])).toBe("ar");
+    expect(resolveLanguage("", ["fr-FR", "ar-EG", "en"])).toBe("ar");
+    expect(resolveLanguage("", ["ar"])).toBe("ar");
     expect(resolveLanguage("", ["ja-JP"])).toBe("en");
-    expect(resolveLanguage("xx", ["cs"])).toBe("en");
-    // Simplified Chinese for a Simplified (or plain) Chinese system, not for Traditional.
-    expect(resolveLanguage("", ["zh-CN"])).toBe("zh");
-    expect(resolveLanguage("", ["zh"])).toBe("zh");
-    expect(resolveLanguage("", ["zh-Hans-HK"])).toBe("zh");
-    expect(resolveLanguage("", ["zh-TW", "en"])).toBe("en");
-    expect(resolveLanguage("", ["zh-Hant-HK", "ja"])).toBe("en");
-    expect(resolveLanguage("", ["zh_HK"])).toBe("en");
-    expect(resolveLanguage("zh", ["zh-TW"])).toBe("zh");
+    expect(resolveLanguage("xx", ["ar"])).toBe("en");
+    expect(resolveLanguage("de", ["ar-SA"])).toBe("en");
+    expect(resolveLanguage("en", ["ar-EG"])).toBe("en");
   });
 
   it("falls back to the English text and fills placeholders", () => {
-    setLanguage("cs");
+    setLanguage("ar");
     expect(t("A text nobody translated {x}", { x: 5 })).toBe("A text nobody translated 5");
   });
 
   it("chooses plural forms by language", () => {
     CATALOGS.en["{count} test files"] = { one: "{count} test file", other: "{count} test files" };
-    CATALOGS.cs["{count} test files"] = { one: "{count} soubor", few: "{count} soubory", other: "{count} souborů" };
+    CATALOGS.ar["{count} test files"] = {
+      zero: "لا ملفات",
+      one: "ملف واحد",
+      two: "ملفان",
+      few: "{count} ملفات",
+      many: "{count} ملفًا",
+      other: "{count} ملف",
+    };
     try {
       expect(t("{count} test files", { count: 1 })).toBe("1 test file");
       expect(t("{count} test files", { count: 3 })).toBe("3 test files");
-      setLanguage("cs");
-      expect([1, 3, 5].map((count) => t("{count} test files", { count }))).toEqual(["1 soubor", "3 soubory", "5 souborů"]);
-      setLanguage("de");
+      setLanguage("ar");
+      expect([0, 1, 2, 3, 11].map((count) => t("{count} test files", { count }))).toEqual([
+        "لا ملفات",
+        "ملف واحد",
+        "ملفان",
+        "3 ملفات",
+        "11 ملفًا",
+      ]);
+      setLanguage("en");
       expect(t("{count} test files", { count: 1 })).toBe("1 test file");
     } finally {
       delete CATALOGS.en["{count} test files"];
-      delete CATALOGS.cs["{count} test files"];
+      delete CATALOGS.ar["{count} test files"];
     }
   });
 
