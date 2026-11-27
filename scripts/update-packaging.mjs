@@ -119,8 +119,10 @@ for (const file of [
   if (armH && x64H) {
     text = text
       .replace(/^  # TODO\(release\):.*\r?\n/m, "")
-      .replace(/arm:\s+"[^"]+"/, `arm:   "${armH}"`)
-      .replace(/intel:\s+"[^"]+"/, `intel: "${x64H}"`);
+      .replace(
+        /^  sha256 arm:\s+"[^"]+",\r?\n\s+intel:\s+"[^"]+"/m,
+        `  sha256 arm:   "${armH}",\n         intel: "${x64H}"`
+      );
   }
   writeFileSync(p, text);
 }
