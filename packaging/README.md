@@ -9,19 +9,24 @@ This directory contains native packaging assets and store/package-manager manife
 | `packaging/windows/` | Windows NSIS/MSI hooks + Portable README | Used by Tauri bundler and `scripts/make-portable.ps1` |
 | `packaging/winget/` | Windows Package Manager (`winget`) | Multi-file manifest templates for `Jenzo.JenzoDownloadManager` |
 | `packaging/scoop/` | Scoop portable package (`jenzo.json`) | Exposes both `jenzo` GUI and `jdm` CLI, persists `data/` |
-| `packaging/homebrew/` | macOS Homebrew Cask | Universal / arch-specific `.dmg` cask template |
+| `packaging/homebrew/` | macOS Homebrew Cask | Apple Silicon & Intel `.dmg` cask template |
+| `packaging/aur/` | Arch Linux AUR (`PKGBUILD`) | Binary package (`jenzo-download-manager-bin`) from published `.deb` |
 | `packaging/linux/` | Linux `.desktop`, `postinst.sh`, `prerm.sh` | Registers `dev.jenzo.host` native messaging host for system packages |
 
 ## Release Checksum Substitution
 
-Before submitting manifests to `microsoft/winget-pkgs`, a Scoop bucket, or `homebrew-cask`:
+Before submitting manifests to `microsoft/winget-pkgs`, a Scoop bucket, `homebrew-cask`, or the Arch AUR:
 
-1. Publish the GitHub Release via `.github/workflows/release.yml` (verified SHA-256 sums emitted alongside artifacts).
-2. Replace every `REPLACE_WITH_*_SHA256_ON_PUBLISH` placeholder with the exact uppercase SHA-256 digest of the published release asset.
+1. Publish the GitHub Release via `.github/workflows/release.yml` (verified `SHA256SUMS.txt` is uploaded automatically).
+2. Run the automated sync script to populate exact versions and SHA-256 digests across every manifest:
+   ```bash
+   node scripts/update-packaging.mjs --tag v1.0.1
+   ```
 3. Validate locally:
-   - **Winget:** `winget validate --manifest source/packaging/winget`
-   - **Scoop:** `scoop install source/packaging/scoop/jenzo.json`
-   - **Homebrew:** `brew audit --cask --strict source/packaging/homebrew/jenzo-download-manager.rb`
+   - **Winget:** `winget validate --manifest packaging/winget`
+   - **Scoop:** `scoop install packaging/scoop/jenzo.json`
+   - **Homebrew:** `brew audit --cask --strict packaging/homebrew/jenzo-download-manager.rb`
+   - **AUR:** `makepkg --printsrcinfo > packaging/aur/.SRCINFO`
 
 ## Windows Portable Package
 

@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and upload to (e.g. v1.0.0)"
+        description: "Release tag to build and upload to (e.g. v1.0.1)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.1"
       windows:
         description: "Build Windows (installer, MSI, portable)"
         type: boolean
@@ -60,9 +60,55 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "$json"
 
+  verify:
+    name: Pre-release verification gate
+    needs: plan
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.tag }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Rust formatting check
+        run: cargo fmt --all -- --check
+      - name: Linux system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev ffmpeg
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Rust tests
+        run: cargo test --workspace --exclude jenzo-app
+      - name: Frontend & extension deps + build
+        run: |
+          npm ci --prefix app
+          npm ci --prefix extension
+          npm run build --prefix app
+          npm run build --prefix extension
+      - name: Sidecar (debug) for clippy
+        run: node scripts/build-sidecar.mjs --debug
+      - name: Clippy (strict)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: App & extension typecheck + tests
+        run: |
+          npm run typecheck --prefix app
+          npm test --prefix app
+          npm run typecheck --prefix extension
+          npm test --prefix extension
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --all-features
+
   build:
     name: Build ${{ matrix.name }}
-    needs: plan
+    needs: [plan, verify]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -71,6 +117,13 @@ jobs:
       # .cargo/config.toml points target-dir outside the checkout for the local build layout;
       # in CI keep everything under ./target so the paths below are stable.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # Apply [profile.dist] optimization flags (Thin-LTO, opt-level=3, codegen-units=1)
+      # while keeping Tauri bundle outputs under target/<triple>/release/bundle/.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+      CARGO_PROFILE_RELEASE_LTO: "thin"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+      CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+      CARGO_PROFILE_RELEASE_STRIP: "true"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -149,6 +202,9 @@ jobs:
           rm -f "$DMG"
           hdiutil create -volname "Jenzo Download Manager" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
           hdiutil imageinfo "$DMG" | head -5
+      - name: Build jdm CLI (Windows portable)
+        if: runner.os == 'Windows'
+        run: cargo build -p jenzo-cli --release --target ${{ matrix.target }}
       - name: Portable zip (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -225,7 +281,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jenzo Download Manager $TAG" --notes-file docs/RELEASE_NOTES.md
           fi
           gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY"
-          # Generate CycloneDX SBOM (Cargo metadata) and SHA-256 checksums for every release asset.
+          # Generate SHA-256 checksums covering every published release asset.
           mkdir -p sums && cd sums
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --skip-existing
           rm -f SHA256SUMS.txt

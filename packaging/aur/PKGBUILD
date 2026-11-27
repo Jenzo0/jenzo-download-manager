@@ -1,0 +1,23 @@
+# Maintainer: Jenzo <https://github.com/Jenzo0/jenzo-download-manager>
+pkgname=jenzo-download-manager-bin
+pkgver=1.0.1
+pkgrel=1
+pkgdesc="Fast, open-source 32-connection download manager (JDM), BitTorrent client (JTM), 8K video grabber, and AI model hub"
+arch=('x86_64')
+url="https://github.com/Jenzo0/jenzo-download-manager"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'openssl' 'ffmpeg')
+optdepends=(
+  'yt-dlp: system yt-dlp (otherwise managed on demand with SHA-256 verification)'
+  'deno: JavaScript runtime for YouTube extraction (otherwise managed on demand)'
+)
+provides=('jenzo-download-manager')
+conflicts=('jenzo-download-manager')
+options=('!strip')
+source=("Jenzo.Download.Manager_${pkgver}_amd64.deb::https://github.com/Jenzo0/jenzo-download-manager/releases/download/v${pkgver}/Jenzo.Download.Manager_${pkgver}_amd64.deb")
+# TODO(release): populate with scripts/update-packaging.mjs after publishing the tag
+sha256sums=('REPLACE_WITH_LINUX_DEB_SHA256_ON_PUBLISH')
+
+package() {
+  bsdtar -xf "${srcdir}/data.tar.gz" -C "${pkgdir}"
+}

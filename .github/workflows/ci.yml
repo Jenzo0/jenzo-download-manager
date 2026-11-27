@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -85,3 +87,19 @@ jobs:
         run: |
           npm audit --prefix app --omit=dev --audit-level=high
           npm audit --prefix extension --omit=dev --audit-level=high
+
+  conventional-pr-title:
+    name: Conventional PR Title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Validate PR title follows Conventional Commits
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if echo "$PR_TITLE" | grep -Eq '^(feat|fix|chore|docs|ci|refactor|perf|test|build|style|revert)(\([a-z0-9_-]+\))?(!)?: .+'; then
+            echo "Valid Conventional Commit PR title: $PR_TITLE"
+          else
+            echo "::error::PR title must follow Conventional Commits (e.g. 'feat(engine): ...', 'fix(security): ...'). Got: $PR_TITLE"
+            exit 1
+          fi

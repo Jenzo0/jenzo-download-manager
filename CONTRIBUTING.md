@@ -43,12 +43,15 @@ Architecture overview: [ARCHITECTURE.md](ARCHITECTURE.md) · Design system:
 ## Before you open a PR
 
 ```bash
+cargo fmt --all -- --check
 cargo test --workspace --exclude jenzo-app
 cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check
 npm test --prefix app && npm run typecheck --prefix app
 npm test --prefix extension && npm run typecheck --prefix extension
 ```
 
+* **Conventional Commits:** Prefix commit messages and PR titles with `feat:`, `fix:`, `chore:`, `docs:`, `ci:`, `refactor:`, `perf:`, or `test:` (optional scope, e.g. `fix(security): harden API saveDir canonicalization`). CI checks PR titles automatically.
 * Keep changes focused; one topic per PR.
 * Match the surrounding code style (rustfmt / the existing TS style).
 * UI changes: include before/after screenshots in dark and light themes.
