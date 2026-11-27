@@ -7,10 +7,10 @@
 //! computed from the monotonic clock, never from how long a sleep lasted, and a burst
 //! tolerance of 250 ms (at least 64 KiB) credits oversleeping instead of losing the time.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -58,7 +58,7 @@ impl RateLimiter {
     /// Changes the limit immediately; waiting tasks re-evaluate their wait.
     pub fn set_rate(&self, bytes_per_sec: u64) {
         self.rate.store(bytes_per_sec, Ordering::Relaxed);
-        *self.tat.lock().expect("limiter lock") = None;
+        *self.tat.lock() = None;
         self.changed.notify_waiters();
     }
 
@@ -85,7 +85,7 @@ impl RateLimiter {
                 return;
             }
             let wake_at = {
-                let mut tat = self.tat.lock().expect("limiter lock");
+                let mut tat = self.tat.lock();
                 let now = Instant::now();
                 // Burst tolerance: 250 ms of traffic, at least 64 KiB.
                 let tolerance =

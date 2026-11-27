@@ -13,10 +13,11 @@ mod remux;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use parking_lot::{Mutex, MutexGuard};
 use reqwest::header::{self, HeaderMap};
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -256,8 +257,8 @@ impl MediaProgress {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, MediaInner> {
-        self.inner.lock().expect("media progress lock")
+    fn lock(&self) -> MutexGuard<'_, MediaInner> {
+        self.inner.lock()
     }
 
     pub(crate) fn downloaded(&self) -> u64 {
@@ -491,7 +492,7 @@ impl Fetch {
             if stop.is_cancelled() {
                 return Ok(());
             }
-            let Some(global) = self.queue.lock().expect("media queue").pop_front() else {
+            let Some(global) = self.queue.lock().pop_front() else {
                 return Ok(());
             };
             let (t, s) = self.plan.locate(global);

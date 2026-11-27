@@ -37,6 +37,7 @@ http-auth = "0.1.10"
 ntlmclient = "0.2"
 base64 = "0.22"
 fastrand = "2.5"
+parking_lot = "0.12"
 fs4 = { version = "1.1", features = ["sync"] }
 suppaftp = { version = "12.2", features = ["tokio", "tokio-rustls-aws-lc-rs"] }
 tokio-rustls = { version = "0.26", default-features = false }

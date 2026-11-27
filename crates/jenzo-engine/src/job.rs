@@ -1,9 +1,10 @@
 //! State shared between a running job and its [`DownloadHandle`]s.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -120,8 +121,8 @@ impl JobShared {
         (job, cmd_rx)
     }
 
-    pub(crate) fn meta(&self) -> std::sync::MutexGuard<'_, JobMeta> {
-        self.meta.lock().expect("job meta lock")
+    pub(crate) fn meta(&self) -> MutexGuard<'_, JobMeta> {
+        self.meta.lock()
     }
 
     pub(crate) fn emit(&self, ev: DownloadEvent) {
@@ -141,15 +142,15 @@ impl JobShared {
     }
 
     pub(crate) fn set_source(&self, s: ProgressSource) {
-        *self.source.lock().expect("source lock") = Some(s);
+        *self.source.lock() = Some(s);
     }
 
     pub(crate) fn source(&self) -> Option<ProgressSource> {
-        self.source.lock().expect("source lock").clone()
+        self.source.lock().clone()
     }
 
     pub(crate) fn request_stop(&self, reason: StopReason) {
-        let mut r = self.stop_reason.lock().expect("stop lock");
+        let mut r = self.stop_reason.lock();
         // Cancel wins over pause; the first cancel's delete flag sticks unless upgraded.
         let next = match (*r, reason) {
             (
@@ -167,7 +168,7 @@ impl JobShared {
     }
 
     pub(crate) fn stop_reason(&self) -> Option<StopReason> {
-        *self.stop_reason.lock().expect("stop lock")
+        *self.stop_reason.lock()
     }
 
     /// Recomputes speed/ETA from the byte counter (called by the job's tick).
@@ -216,7 +217,7 @@ impl JobShared {
 
     /// In-memory resume state (not necessarily durable).
     pub(crate) fn resume_state(&self) -> Option<ResumeState> {
-        if let Some(s) = self.final_state.lock().expect("final state lock").clone() {
+        if let Some(s) = self.final_state.lock().clone() {
             return Some(s);
         }
         match self.source()? {
@@ -228,7 +229,7 @@ impl JobShared {
     /// Durable resume state: flushes and fsyncs first.
     pub(crate) async fn checkpoint(&self) -> Option<ResumeState> {
         if self.result.borrow().is_some() {
-            return self.final_state.lock().expect("final state lock").clone();
+            return self.final_state.lock().clone();
         }
         match self.source()? {
             ProgressSource::Segmented { writer, .. } => {
@@ -276,7 +277,7 @@ impl JobShared {
         result: Result<Completed, EngineError>,
         final_state: Option<ResumeState>,
     ) {
-        *self.final_state.lock().expect("final state lock") = final_state;
+        *self.final_state.lock() = final_state;
         let state = match &result {
             Ok(_) => DownloadState::Completed,
             Err(EngineError::Paused) => DownloadState::Paused,
@@ -399,7 +400,7 @@ impl DownloadHandle {
     /// Event stream. The first call returns a receiver that has buffered every event since
     /// `start` (so `Probed` is never missed); later calls subscribe from now on.
     pub fn events(&self) -> broadcast::Receiver<DownloadEvent> {
-        if let Some(rx) = self.shared.first_rx.lock().expect("events lock").take() {
+        if let Some(rx) = self.shared.first_rx.lock().take() {
             return rx;
         }
         self.shared.events.subscribe()

@@ -18,9 +18,10 @@
 //! kilobytes), which is negligible next to the copy and syscall costs of the data itself, and
 //! it keeps every invariant trivially consistent (splits, races, flush accounting, snapshots).
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
+use parking_lot::{Mutex, MutexGuard};
 
 use crate::progress::{SegmentStatus, SegmentView};
 use crate::resume::SegmentState;
@@ -181,8 +182,8 @@ impl SegmentTable {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().expect("segment table lock poisoned")
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock()
     }
 
     /// Total size, if known.

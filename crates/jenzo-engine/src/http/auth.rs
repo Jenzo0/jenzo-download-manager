@@ -1,10 +1,9 @@
 //! HTTP authentication: Basic (pre-emptive or after a challenge), Digest (RFC 7616 via
 //! `http-auth`) and NTLM (connection-bound three-leg handshake via `ntlmclient`).
 
-use std::sync::Mutex;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use parking_lot::Mutex;
 use url::Url;
 
 use crate::request::{AuthScheme, Credentials};
@@ -50,7 +49,7 @@ impl AuthState {
     /// `Authorization` header for a request (Basic/Digest), if any.
     pub(crate) fn authorization(&self, method: &str, url: &Url) -> Option<String> {
         let creds = self.creds.as_ref()?;
-        let mut guard = self.client.lock().expect("auth lock");
+        let mut guard = self.client.lock();
         match guard.as_mut() {
             Some(client) => {
                 let uri = &url[url::Position::BeforePath..url::Position::AfterQuery];
@@ -108,7 +107,7 @@ impl AuthState {
         }
         match builder.build() {
             Ok(client) => {
-                *self.client.lock().expect("auth lock") = Some(client);
+                *self.client.lock() = Some(client);
                 ChallengeAction::Retry
             }
             Err(_) => ChallengeAction::GiveUp,

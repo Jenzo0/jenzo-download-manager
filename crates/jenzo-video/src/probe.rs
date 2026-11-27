@@ -269,8 +269,16 @@ pub(crate) async fn run_job(
     let mut cmd = process::command(ytdlp);
     cmd.args(&args);
     let mut sp = Spawned::spawn(&mut cmd)?;
-    let stdout = sp.child.stdout.take().expect("piped");
-    let stderr = sp.child.stderr.take().expect("piped");
+    let stdout = sp
+        .child
+        .stdout
+        .take()
+        .ok_or_else(|| VideoError::Other("yt-dlp stdout pipe unavailable".into()))?;
+    let stderr = sp
+        .child
+        .stderr
+        .take()
+        .ok_or_else(|| VideoError::Other("yt-dlp stderr pipe unavailable".into()))?;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     for reader in [
         Box::new(stdout) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,

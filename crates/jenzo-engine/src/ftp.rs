@@ -1,11 +1,12 @@
 //! FTP / FTPS (explicit `AUTH TLS`) downloads with `suppaftp`: `SIZE` probe, multiple
 //! connections via `REST` + `RETR` per segment, passive mode, resume with size/`MDTM` checks.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
+use parking_lot::Mutex;
 use percent_encoding::percent_decode_str;
 use suppaftp::tokio::{
     AsyncRustlsConnector, AsyncRustlsFtpStream, AsyncRustlsStream, TransferStream,
@@ -265,7 +266,7 @@ impl FetcherFactory for FtpFactory {
     fn create(&self, _worker: WorkerId) -> FtpFetcher {
         FtpFetcher {
             ctx: self.ctx.clone(),
-            conn: self.first.lock().expect("ftp first lock").take(),
+            conn: self.first.lock().take(),
             last_clean: Arc::new(AtomicBool::new(true)),
         }
     }

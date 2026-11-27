@@ -1,8 +1,9 @@
 //! The engine: shared configuration, limiters and host table; entry points for jobs.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
+use parking_lot::{Mutex, RwLock};
 use tokio::sync::Semaphore;
 
 use crate::config::EngineConfig;
@@ -33,7 +34,7 @@ pub(crate) struct EngineInner {
 impl EngineInner {
     /// Snapshot of the current configuration (jobs take one when they start).
     pub(crate) fn config(&self) -> Arc<EngineConfig> {
-        self.config.read().expect("config lock").clone()
+        self.config.read().clone()
     }
 
     /// Current size of the write-memory budget.
@@ -128,7 +129,7 @@ impl Engine {
     /// as far as currently unused memory allows.
     pub fn update_config(&self, config: EngineConfig) {
         let config = config.normalized();
-        let _guard = self.inner.update.lock().expect("update lock");
+        let _guard = self.inner.update.lock();
         self.inner
             .host_limits
             .set_policy(config.max_connections_per_host, config.host_limit_ttl);
@@ -141,7 +142,7 @@ impl Engine {
             old - self.inner.budget.forget_permits(old - new)
         };
         self.inner.budget_total.store(total, Ordering::Release);
-        *self.inner.config.write().expect("config lock") = Arc::new(config);
+        *self.inner.config.write() = Arc::new(config);
     }
 
     /// The global speed limiter shared by every download (0 = unlimited; adjust live with

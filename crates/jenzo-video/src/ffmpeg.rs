@@ -545,8 +545,16 @@ pub(crate) async fn run_ffmpeg(
     let mut cmd = process::command(ffmpeg);
     cmd.args(args);
     let mut sp = Spawned::spawn(&mut cmd)?;
-    let stdout = sp.child.stdout.take().expect("piped");
-    let stderr = sp.child.stderr.take().expect("piped");
+    let stdout = sp
+        .child
+        .stdout
+        .take()
+        .ok_or_else(|| VideoError::Other("ffmpeg stdout pipe unavailable".into()))?;
+    let stderr = sp
+        .child
+        .stderr
+        .take()
+        .ok_or_else(|| VideoError::Other("ffmpeg stderr pipe unavailable".into()))?;
     let err_task = tokio::spawn(async move {
         let mut lines = tokio::io::BufReader::new(stderr).lines();
         let mut tail: Vec<String> = Vec::new();

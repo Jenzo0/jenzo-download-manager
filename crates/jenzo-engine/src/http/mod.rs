@@ -7,10 +7,10 @@ pub(crate) mod fetcher;
 pub(crate) mod remote;
 
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use parking_lot::{Mutex, MutexGuard};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use url::Url;
 
@@ -143,8 +143,8 @@ impl Sources {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, SourcesInner> {
-        self.inner.lock().expect("sources lock")
+    fn lock(&self) -> MutexGuard<'_, SourcesInner> {
+        self.inner.lock()
     }
 
     fn metrics_mut(g: &mut SourcesInner, src: SourceRef) -> Option<&mut SourceMetrics> {
@@ -401,11 +401,11 @@ pub(crate) struct HttpCtx {
 
 impl HttpCtx {
     pub(crate) fn validators(&self) -> Validators {
-        self.validators.lock().expect("validators lock").clone()
+        self.validators.lock().clone()
     }
 
     pub(crate) fn set_validators(&self, v: Validators) {
-        *self.validators.lock().expect("validators lock") = v;
+        *self.validators.lock() = v;
     }
 
     pub(crate) fn mark_probed(&self) {

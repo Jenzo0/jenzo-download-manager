@@ -7,10 +7,11 @@
 //! application (to persist them across restarts).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
@@ -75,8 +76,8 @@ impl HostLimits {
         Some(self.cap.load(Ordering::Acquire)).filter(|c| *c != usize::MAX)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
-        self.inner.lock().expect("host limits lock")
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
+        self.inner.lock()
     }
 
     fn limit_of(&self, e: &Entry) -> usize {

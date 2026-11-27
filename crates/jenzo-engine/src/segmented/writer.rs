@@ -13,12 +13,13 @@
 //! bytes that are not durably on disk.
 
 use std::fs::File;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
+use parking_lot::Mutex;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use super::table::{SegmentTable, WorkerId};
@@ -184,7 +185,7 @@ impl Writer {
     /// The first write error, if any.
     pub(crate) fn error(&self) -> Option<EngineError> {
         if self.failed.load(Ordering::Acquire) {
-            self.error.lock().expect("writer error lock").clone()
+            self.error.lock().clone()
         } else {
             None
         }
@@ -193,7 +194,6 @@ impl Writer {
     fn sender(&self) -> Result<mpsc::Sender<Msg>, EngineError> {
         self.tx
             .lock()
-            .expect("writer tx lock")
             .clone()
             .ok_or_else(|| EngineError::internal("writer already closed"))
     }
@@ -260,13 +260,13 @@ impl Writer {
         let (reply, rx) = oneshot::channel();
         let sent = tx.send(Msg::Close { reply }).is_ok();
         drop(tx);
-        self.tx.lock().expect("writer tx lock").take();
+        self.tx.lock().take();
         let result = if sent {
             rx.await.unwrap_or_else(|_| Err(self.closed_error()))
         } else {
             Err(self.closed_error())
         };
-        let handle = self.thread.lock().expect("writer thread lock").take();
+        let handle = self.thread.lock().take();
         if let Some(h) = handle {
             let _ = tokio::task::spawn_blocking(move || h.join()).await;
         }
@@ -283,11 +283,11 @@ impl Writer {
         let (reply, rx) = oneshot::channel();
         let sent = tx.send(Msg::Discard { reply }).is_ok();
         drop(tx);
-        self.tx.lock().expect("writer tx lock").take();
+        self.tx.lock().take();
         if sent {
             let _ = rx.await;
         }
-        let handle = self.thread.lock().expect("writer thread lock").take();
+        let handle = self.thread.lock().take();
         if let Some(h) = handle {
             let _ = tokio::task::spawn_blocking(move || h.join()).await;
         }
@@ -302,9 +302,7 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         // Closing the channel makes the thread flush and exit on its own.
-        if let Ok(mut tx) = self.tx.lock() {
-            tx.take();
-        }
+        self.tx.lock().take();
     }
 }
 
@@ -412,7 +410,6 @@ impl WriterThread {
             Err(self
                 .error
                 .lock()
-                .expect("writer error lock")
                 .clone()
                 .unwrap_or_else(|| EngineError::internal("write failed")))
         } else {
@@ -422,7 +419,7 @@ impl WriterThread {
 
     fn fail(&self, e: &std::io::Error) -> EngineError {
         let err = EngineError::from_io(e, 0);
-        let mut slot = self.error.lock().expect("writer error lock");
+        let mut slot = self.error.lock();
         if slot.is_none() {
             *slot = Some(err.clone());
         }
