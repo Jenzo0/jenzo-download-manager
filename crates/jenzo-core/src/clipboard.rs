@@ -4,6 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
+
+fn hash_clipboard(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+
 /// Extract downloadable URLs from clipboard text.
 ///
 /// A URL qualifies when its path ends with one of `extensions`, or it is a magnet link.
@@ -58,11 +64,22 @@ impl ClipboardMonitor {
                     tracing::warn!("clipboard unavailable; monitor disabled");
                     return;
                 };
-                // Ignore whatever is on the clipboard at startup.
-                let mut last = clipboard.get_text().unwrap_or_default();
+                // Ignore whatever is on the clipboard at startup; keep only a SHA-256 digest in RAM
+                // so copied secrets (passwords/tokens) are never retained in process memory.
+                let mut last_hash = if extensions().is_some() && !is_concealed() {
+                    clipboard.get_text().ok().map(|t| hash_clipboard(&t))
+                } else {
+                    None
+                };
                 let mut stamp = change_stamp();
                 while !flag.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(700));
+                    // `None` means monitoring is switched off in settings right now — do not touch
+                    // the OS clipboard at all while disabled.
+                    let Some(exts) = extensions() else {
+                        stamp = change_stamp();
+                        continue;
+                    };
                     // Only read the contents after the system says they changed, and never
                     // read what password managers mark as concealed.
                     let now = change_stamp();
@@ -78,13 +95,13 @@ impl ClipboardMonitor {
                         continue;
                     };
                     stamp = now;
-                    if text == last {
+                    let digest = hash_clipboard(&text);
+                    if last_hash == Some(digest) {
                         continue;
                     }
-                    last = text;
-                    // `None` means monitoring is switched off in settings right now.
-                    let Some(exts) = extensions() else { continue };
-                    let urls = extract_urls(&last, &exts);
+                    last_hash = Some(digest);
+                    let urls = extract_urls(&text, &exts);
+                    drop(text);
                     if !urls.is_empty() {
                         on_urls(urls);
                     }

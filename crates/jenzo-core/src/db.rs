@@ -27,7 +27,7 @@ impl Db {
     pub fn open(path: &Path) -> DbResult<Self> {
         match Self::open_checked(path) {
             Ok(db) => Ok(db),
-            Err(err) if path.exists() => {
+            Err(err) if path.exists() && is_corruption_error(&err) => {
                 tracing::error!(
                     path = %path.display(),
                     error = %err,
@@ -500,6 +500,21 @@ fn row_to_item(r: &Row<'_>) -> DbResult<DownloadItem> {
     })
 }
 
+/// Returns `true` only for genuine SQLite database corruption errors (never transient lock,
+/// permission, or I/O errors that must not trigger destructive quarantine).
+fn is_corruption_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error {
+                code: rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase,
+                ..
+            },
+            _
+        )
+    )
+}
+
 fn verify_quick_check(conn: &Connection) -> DbResult<()> {
     let res: String = conn.query_row("PRAGMA quick_check(1);", [], |r| r.get(0))?;
     if res.eq_ignore_ascii_case("ok") {
@@ -670,5 +685,29 @@ mod tests {
             Some("world"),
             "must restore from verified backup"
         );
+    }
+
+    #[test]
+    fn only_corruption_errors_trigger_quarantine() {
+        let corrupt = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            None,
+        );
+        let notadb = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+            None,
+        );
+        let busy = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        );
+        let cantopen = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+            None,
+        );
+        assert!(is_corruption_error(&corrupt));
+        assert!(is_corruption_error(&notadb));
+        assert!(!is_corruption_error(&busy));
+        assert!(!is_corruption_error(&cantopen));
     }
 }

@@ -98,7 +98,10 @@ pub fn is_sensitive_header_name(name: &str) -> bool {
             | "cookie"
             | "set-cookie"
             | "x-api-key"
+            | "api-key"
             | "x-auth-token"
+            | "x-access-token"
+            | "x-session-token"
     )
 }
 
@@ -341,7 +344,7 @@ impl SecretStore {
                 if cfg!(windows) {
                     "portable-dpapi"
                 } else {
-                    "portable-file"
+                    "portable-encrypted"
                 }
             }
             Backend::OsKeyring { .. } => {
@@ -486,7 +489,7 @@ impl SecretStore {
         let Ok(raw) = std::fs::read(vault_file) else {
             return;
         };
-        let plain = match portable_unprotect(&raw) {
+        let plain = match portable_unprotect(&raw, vault_file) {
             Ok(p) => p,
             Err(e) => {
                 tracing::warn!("could not unlock portable secret vault: {e}");
@@ -518,7 +521,7 @@ impl SecretStore {
         let Ok(plain) = serde_json::to_vec(&map) else {
             return;
         };
-        let protected = match portable_protect(&plain) {
+        let protected = match portable_protect(&plain, vault_file) {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!("could not protect portable secret vault: {e}");
@@ -604,26 +607,211 @@ pub fn restrict_owner_only(path: &Path, is_dir: bool) -> std::io::Result<()> {
     }
 }
 
-// ----- Portable DPAPI protection ------------------------------------------------------------
+// ----- Portable vault protection ------------------------------------------------------------
+
+#[cfg(any(not(windows), test))]
+const PORTABLE_V1_MAGIC: &[u8; 5] = b"JDMV1";
+#[cfg(any(not(windows), test))]
+const PORTABLE_MODE_KEYRING: u8 = 1;
+#[cfg(any(not(windows), test))]
+const PORTABLE_MODE_MACHINE: u8 = 2;
+
+/// Encrypts `plain` with BLAKE3 keyed XOF stream + Encrypt-then-MAC (`JDMV1`).
+#[cfg(any(not(windows), test))]
+fn seal_portable_v1(plain: &[u8], key: &[u8; 32], mode: u8) -> std::io::Result<Vec<u8>> {
+    let mut nonce = [0u8; 24];
+    getrandom::fill(&mut nonce)
+        .map_err(|e| std::io::Error::other(format!("random nonce failed: {e}")))?;
+    let enc_key = blake3::derive_key("jenzo-portable-vault-v1-enc", key);
+    let mac_key = blake3::derive_key("jenzo-portable-vault-v1-mac", key);
+
+    let mut keystream = vec![0u8; plain.len()];
+    blake3::Hasher::new_keyed(&enc_key)
+        .update(&nonce)
+        .finalize_xof()
+        .fill(&mut keystream);
+    let ct: Vec<u8> = plain
+        .iter()
+        .zip(keystream.iter())
+        .map(|(p, k)| p ^ k)
+        .collect();
+
+    let mut mac_h = blake3::Hasher::new_keyed(&mac_key);
+    mac_h.update(PORTABLE_V1_MAGIC);
+    mac_h.update(&[mode]);
+    mac_h.update(&nonce);
+    mac_h.update(&ct);
+    let tag = mac_h.finalize();
+
+    let mut out = Vec::with_capacity(PORTABLE_V1_MAGIC.len() + 1 + 24 + ct.len() + 32);
+    out.extend_from_slice(PORTABLE_V1_MAGIC);
+    out.push(mode);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    out.extend_from_slice(tag.as_bytes());
+    Ok(out)
+}
+
+/// Verifies the Encrypt-then-MAC tag in constant time and decrypts a `JDMV1` portable vault blob.
+#[cfg(any(not(windows), test))]
+fn open_portable_v1(blob: &[u8], key: &[u8; 32]) -> std::io::Result<Vec<u8>> {
+    let header_len = PORTABLE_V1_MAGIC.len() + 1 + 24;
+    if blob.len() < header_len + 32 || !blob.starts_with(PORTABLE_V1_MAGIC) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid portable vault header",
+        ));
+    }
+    let mode = blob[PORTABLE_V1_MAGIC.len()];
+    let nonce = &blob[PORTABLE_V1_MAGIC.len() + 1..header_len];
+    let ct = &blob[header_len..blob.len() - 32];
+    let tag = &blob[blob.len() - 32..];
+
+    let mac_key = blake3::derive_key("jenzo-portable-vault-v1-mac", key);
+    let mut mac_h = blake3::Hasher::new_keyed(&mac_key);
+    mac_h.update(PORTABLE_V1_MAGIC);
+    mac_h.update(&[mode]);
+    mac_h.update(nonce);
+    mac_h.update(ct);
+    let expected = mac_h.finalize();
+    let mut diff = 0u8;
+    for (a, b) in expected.as_bytes().iter().zip(tag.iter()) {
+        diff |= a ^ b;
+    }
+    if diff != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "portable vault authentication failed",
+        ));
+    }
+
+    let enc_key = blake3::derive_key("jenzo-portable-vault-v1-enc", key);
+    let mut keystream = vec![0u8; ct.len()];
+    blake3::Hasher::new_keyed(&enc_key)
+        .update(nonce)
+        .finalize_xof()
+        .fill(&mut keystream);
+    Ok(ct
+        .iter()
+        .zip(keystream.iter())
+        .map(|(c, k)| c ^ k)
+        .collect())
+}
+
+#[cfg(not(windows))]
+fn portable_machine_key(vault_file: &Path) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(b"jenzo-portable-machine-key-v1");
+    if let Ok(mid) = std::fs::read_to_string("/etc/machine-id")
+        .or_else(|_| std::fs::read_to_string("/var/lib/dbus/machine-id"))
+    {
+        h.update(mid.trim().as_bytes());
+    }
+    if let Ok(user) = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")) {
+        h.update(user.as_bytes());
+    }
+    if let Some(parent) = vault_file.parent() {
+        let canon = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        h.update(canon.to_string_lossy().as_bytes());
+    }
+    *h.finalize().as_bytes()
+}
+
+#[cfg(not(windows))]
+fn portable_keyring_key(vault_file: &Path, create: bool) -> Option<[u8; 32]> {
+    let scope = scope_id(vault_file.parent().unwrap_or(vault_file));
+    if let Ok(Some(hex_key)) = os_keyring::read(&scope, "portable-vault-key")
+        && let Ok(bytes) = hex::decode(hex_key.trim())
+        && bytes.len() == 32
+    {
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&bytes);
+        return Some(out);
+    }
+    if !create {
+        return None;
+    }
+    let mut fresh = [0u8; 32];
+    if getrandom::fill(&mut fresh).is_err() {
+        return None;
+    }
+    if os_keyring::write(&scope, "portable-vault-key", &hex::encode(fresh)).is_ok() {
+        Some(fresh)
+    } else {
+        None
+    }
+}
 
 #[cfg(windows)]
-fn portable_protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
+fn portable_protect(plain: &[u8], _vault_file: &Path) -> std::io::Result<Vec<u8>> {
     windows_dpapi::protect(plain)
 }
 
 #[cfg(windows)]
-fn portable_unprotect(cipher: &[u8]) -> std::io::Result<Vec<u8>> {
+fn portable_unprotect(cipher: &[u8], _vault_file: &Path) -> std::io::Result<Vec<u8>> {
     windows_dpapi::unprotect(cipher)
 }
 
 #[cfg(not(windows))]
-fn portable_protect(plain: &[u8]) -> std::io::Result<Vec<u8>> {
-    Ok(plain.to_vec())
+fn portable_protect(plain: &[u8], vault_file: &Path) -> std::io::Result<Vec<u8>> {
+    if let Some(key) = portable_keyring_key(vault_file, true) {
+        return seal_portable_v1(plain, &key, PORTABLE_MODE_KEYRING);
+    }
+    tracing::warn!(
+        "OS keyring unavailable in portable mode; encrypting vault with machine-scoped key + 0600 permissions"
+    );
+    let key = portable_machine_key(vault_file);
+    seal_portable_v1(plain, &key, PORTABLE_MODE_MACHINE)
 }
 
 #[cfg(not(windows))]
-fn portable_unprotect(cipher: &[u8]) -> std::io::Result<Vec<u8>> {
-    Ok(cipher.to_vec())
+fn portable_unprotect(cipher: &[u8], vault_file: &Path) -> std::io::Result<Vec<u8>> {
+    if cipher.starts_with(PORTABLE_V1_MAGIC) && cipher.len() > PORTABLE_V1_MAGIC.len() {
+        let mode = cipher[PORTABLE_V1_MAGIC.len()];
+        let key = match mode {
+            PORTABLE_MODE_KEYRING => portable_keyring_key(vault_file, false).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "portable vault keyring key not found",
+                )
+            })?,
+            PORTABLE_MODE_MACHINE => portable_machine_key(vault_file),
+            _ => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "unsupported portable vault mode",
+                ));
+            }
+        };
+        return open_portable_v1(cipher, &key);
+    }
+    // Legacy plaintext JSON fallback so existing non-Windows portable vaults migrate seamlessly on next save.
+    if cipher.first() == Some(&b'{') {
+        return Ok(cipher.to_vec());
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "unrecognized portable vault format",
+    ))
+}
+
+/// Validates and escapes a string interpolated into double-quoted macOS `security -i` commands.
+#[cfg(any(target_os = "macos", test))]
+fn escape_security_interactive_arg(raw: &str) -> std::io::Result<String> {
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "keychain identifier contains control characters",
+        ));
+    }
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch == '\\' || ch == '"' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    Ok(out)
 }
 
 #[cfg(windows)]
@@ -907,9 +1095,10 @@ mod os_keyring {
             .stderr(Stdio::piped())
             .spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
-            // Hex-encode the value using `-X` so arbitrary characters/quotes cannot break syntax.
+            // Hex-encode the value using `-X` and escape the account identifier so quotes/newlines
+            // cannot inject extra `security -i` arguments or commands.
             let hex_val = hex::encode(value.as_bytes());
-            let acct = account(scope, key);
+            let acct = super::escape_security_interactive_arg(&account(scope, key))?;
             writeln!(
                 stdin,
                 "add-generic-password -U -s \"{SERVICE_ID}\" -a \"{acct}\" -X {hex_val}"
@@ -1089,11 +1278,40 @@ mod tests {
         restrict_owner_only(dir.path(), true).unwrap();
         let file = dir.path().join("vault.dpapi");
         let plain = b"{\"settings:hugging_face:token\":\"hf_secret_dpapi\"}";
-        let cipher = portable_protect(plain).unwrap();
+        let cipher = portable_protect(plain, &file).unwrap();
         assert_ne!(cipher, plain);
         assert!(!String::from_utf8_lossy(&cipher).contains("hf_secret_dpapi"));
         write_private_file(&file, &cipher).unwrap();
         let read_back = std::fs::read(&file).unwrap();
-        assert_eq!(portable_unprotect(&read_back).unwrap(), plain);
+        assert_eq!(portable_unprotect(&read_back, &file).unwrap(), plain);
+    }
+
+    #[test]
+    fn portable_v1_authenticated_encryption_roundtrip_and_tamper_rejection() {
+        let key = [0x42u8; 32];
+        let plain = b"{\"settings:hugging_face:token\":\"hf_portable_secret\"}";
+        for mode in [PORTABLE_MODE_KEYRING, PORTABLE_MODE_MACHINE] {
+            let mut blob = seal_portable_v1(plain, &key, mode).unwrap();
+            assert!(blob.starts_with(PORTABLE_V1_MAGIC));
+            assert!(!String::from_utf8_lossy(&blob).contains("hf_portable_secret"));
+            assert_eq!(open_portable_v1(&blob, &key).unwrap(), plain);
+            // Tampering with ciphertext or tag must fail authentication.
+            let last = blob.len() - 1;
+            blob[last] ^= 0x01;
+            assert!(open_portable_v1(&blob, &key).is_err());
+        }
+    }
+
+    #[test]
+    fn security_interactive_arg_escaping_and_sensitive_headers() {
+        assert_eq!(
+            escape_security_interactive_arg(r#"scope:a"b\c"#).unwrap(),
+            r#"scope:a\"b\\c"#
+        );
+        assert!(escape_security_interactive_arg("bad\nadd-generic-password").is_err());
+        assert!(escape_security_interactive_arg("bad\rline").is_err());
+        assert!(is_sensitive_header_name("X-Access-Token"));
+        assert!(is_sensitive_header_name("api-key"));
+        assert!(is_sensitive_header_name("X-Session-Token"));
     }
 }

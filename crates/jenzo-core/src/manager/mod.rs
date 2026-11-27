@@ -555,27 +555,47 @@ impl Core {
 
     /// Polls all enabled RSS/Atom feeds immediately and queues matching new items.
     pub async fn poll_rss_feeds_now(&self) -> usize {
-        let feeds = self.settings().automation.rss_feeds;
+        let automation = self.settings().automation;
+        let feeds = automation.rss_feeds;
+        let allow_private = automation.allow_private_webhooks;
         let mut total_queued = 0usize;
         let Ok(client) = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 5 {
+                    attempt.error("too many redirects")
+                } else if crate::automation::validate_public_download_url(
+                    attempt.url().as_str(),
+                    allow_private,
+                )
+                .is_err()
+                {
+                    attempt.error("RSS redirect blocked by SSRF guard")
+                } else {
+                    attempt.follow()
+                }
+            }))
             .user_agent(format!("Jenzo-RSS/{}", crate::APP_VERSION))
             .build()
         else {
             return 0;
         };
         for rule in feeds.into_iter().filter(|r| r.enabled) {
-            let Ok(u) = url::Url::parse(rule.feed_url.trim()) else {
-                self.record_automation(
-                    "rss",
-                    &rule.name,
-                    &rule.feed_url,
-                    false,
-                    "Invalid feed URL",
-                );
-                continue;
+            let u = match crate::automation::validate_public_download_url(
+                &rule.feed_url,
+                allow_private,
+            ) {
+                Ok(u) if matches!(u.scheme(), "http" | "https") => u,
+                Ok(_) => continue,
+                Err(e) => {
+                    self.record_automation("rss", &rule.name, &rule.feed_url, false, e.to_string());
+                    continue;
+                }
             };
-            if !matches!(u.scheme(), "http" | "https") {
+            if let Err(e) =
+                crate::automation::verify_url_dns_not_private(&u, allow_private, true).await
+            {
+                self.record_automation("rss", &rule.name, &rule.feed_url, false, e.to_string());
                 continue;
             }
             match client.get(u).send().await {
@@ -626,7 +646,12 @@ impl Core {
                                                 {
                                                     queued_here += 1;
                                                 }
-                                            } else {
+                                            } else if crate::automation::validate_public_download_url(
+                                                &e.url,
+                                                allow_private,
+                                            )
+                                            .is_ok()
+                                            {
                                                 direct_items.push(NewItem {
                                                     url: e.url,
                                                     save_dir: rule.save_dir.clone(),
@@ -636,6 +661,14 @@ impl Core {
                                                     ),
                                                     ..NewItem::default()
                                                 });
+                                            } else {
+                                                self.record_automation(
+                                                    "rss",
+                                                    &rule.name,
+                                                    &e.url,
+                                                    false,
+                                                    "RSS entry blocked by SSRF guard",
+                                                );
                                             }
                                         }
                                         if !direct_items.is_empty() {

@@ -773,11 +773,11 @@ async fn batch_pattern_expands() {
 #[tokio::test]
 async fn stale_extension_reminder_follows_the_install_type() {
     let tmp = tempfile::tempdir().unwrap();
-    // As Jenzo 1.0.6 left it: the version alone.
+    // Legacy state file format: an older extension version string alone.
     std::fs::create_dir_all(tmp.path().join("data")).unwrap();
-    std::fs::write(tmp.path().join("data").join("extension-version"), "1.0.0").unwrap();
+    std::fs::write(tmp.path().join("data").join("extension-version"), "0.9.0").unwrap();
     let core = core_in(tmp.path()).await;
-    assert_eq!(core.extension_version().as_deref(), Some("1.0.0"));
+    assert_eq!(core.extension_version().as_deref(), Some("0.9.0"));
     assert_eq!(core.extension_install_type(), None);
     assert!(core.extension_outdated());
 
@@ -790,13 +790,13 @@ async fn stale_extension_reminder_follows_the_install_type() {
     };
     // From a store or by policy: the browser updates it by itself (later than the app).
     for kind in ["normal", "admin"] {
-        assert_eq!(core.handle(hello("1.0.0", Some(kind))).await["ok"], true);
+        assert_eq!(core.handle(hello("0.9.0", Some(kind))).await["ok"], true);
         assert!(!core.extension_outdated(), "{kind}");
     }
-    // Loaded unpacked, or an extension that doesn't say (before 1.0.7): it has to be reloaded.
-    core.handle(hello("1.0.0", Some("development"))).await;
+    // Loaded unpacked, or an extension that doesn't report installType: it has to be reloaded.
+    core.handle(hello("0.9.0", Some("development"))).await;
     assert!(core.extension_outdated());
-    core.handle(hello("1.0.0", None)).await;
+    core.handle(hello("0.9.0", None)).await;
     assert_eq!(core.extension_install_type(), None);
     assert!(core.extension_outdated());
     // The app's own version is never outdated; what was seen last is kept across a restart.

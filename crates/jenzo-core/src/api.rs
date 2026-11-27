@@ -29,7 +29,6 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
-use url::Url;
 
 use crate::automation::AutomationLogEntry;
 use crate::events::CoreEvent;
@@ -83,6 +82,9 @@ pub struct LocalApiSettings {
     pub enabled: bool,
     /// Loopback TCP port (`0` = ephemeral OS-assigned port).
     pub port: u16,
+    /// Security guard: keep `false` unless intentionally allowing API/MCP callers to queue
+    /// loopback, LAN, or private-network URLs.
+    pub allow_private_network: bool,
     /// Hashed scoped API tokens (plaintext tokens are never stored here).
     pub tokens: Vec<ApiTokenRecord>,
 }
@@ -382,7 +384,7 @@ fn authorize(
 }
 
 /// Validates that an API-supplied `save_dir` lies within Jenzo's managed download/category/model
-/// folders so an API/MCP client cannot direct writes to arbitrary OS paths.
+/// folders so an API/MCP client cannot direct writes to arbitrary OS paths (including via symlinks).
 fn validate_managed_dir(
     core: &Core,
     dir: &Path,
@@ -397,18 +399,63 @@ fn validate_managed_dir(
             allowed.push(d);
         }
     }
-    let norm = normalize_lexical(dir);
+    if contains_symlink_component(dir) {
+        return Err(api_err(
+            StatusCode::FORBIDDEN,
+            "saveDir must not traverse symbolic links",
+        ));
+    }
+    let resolved = resolve_canonical_prefix(dir);
     let ok = allowed.iter().any(|root| {
-        let nr = normalize_lexical(root);
-        norm.starts_with(&nr)
+        let canonical_root = resolve_canonical_prefix(root);
+        resolved.starts_with(&canonical_root)
     });
     if ok {
-        Ok(norm)
+        Ok(resolved)
     } else {
         Err(api_err(
             StatusCode::FORBIDDEN,
             "saveDir must be inside Jenzo's configured download, category, or models folder",
         ))
+    }
+}
+
+/// Returns `true` if any existing prefix of `path` is a symbolic link or NTFS reparse point.
+fn contains_symlink_component(path: &Path) -> bool {
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        cur.push(comp);
+        if let Ok(meta) = std::fs::symlink_metadata(&cur)
+            && meta.file_type().is_symlink()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Canonicalizes the deepest existing ancestor of `path` and re-appends any non-existent tail
+/// components after lexical normalization so symlink targets are always resolved before comparison.
+fn resolve_canonical_prefix(path: &Path) -> PathBuf {
+    let norm = normalize_lexical(path);
+    let mut existing = norm.as_path();
+    let mut tail = Vec::new();
+    loop {
+        if existing.exists() {
+            let mut base =
+                std::fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+            for seg in tail.into_iter().rev() {
+                base.push(seg);
+            }
+            return base;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) if parent != existing => {
+                tail.push(name.to_os_string());
+                existing = parent;
+            }
+            _ => return norm,
+        }
     }
 }
 
@@ -552,16 +599,21 @@ async fn add_download(
     Json(body): Json<AddDownloadBody>,
 ) -> ApiResult<PublicDownloadItem> {
     authorize(&state, &headers, ApiScope::DownloadsWrite)?;
+    let allow_private = state.core.settings().local_api.allow_private_network;
     let trimmed = body.url.trim();
     if !trimmed.starts_with("magnet:?") {
-        let parsed = Url::parse(trimmed)
-            .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("Invalid URL: {e}")))?;
-        if !matches!(parsed.scheme(), "http" | "https" | "ftp" | "ftps") {
-            return Err(api_err(
-                StatusCode::BAD_REQUEST,
-                format!("Unsupported URL scheme: {}", parsed.scheme()),
-            ));
-        }
+        let parsed = crate::automation::validate_public_download_url(trimmed, allow_private)
+            .map_err(|e| {
+                let code = if e.to_string().contains("SSRF") {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::BAD_REQUEST
+                };
+                api_err(code, e.to_string())
+            })?;
+        crate::automation::verify_url_dns_not_private(&parsed, allow_private, false)
+            .await
+            .map_err(|e| api_err(StatusCode::FORBIDDEN, e.to_string()))?;
     }
     let save_dir = match body.save_dir {
         Some(ref p) => Some(validate_managed_dir(&state.core, p)?),
@@ -574,14 +626,16 @@ async fn add_download(
     } else {
         StartMode::Later
     };
-    let mirrors: Vec<String> = body
-        .mirrors
-        .into_iter()
-        .filter(|m| {
-            Url::parse(m.trim())
-                .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "ftp" | "ftps"))
-        })
-        .collect();
+    let mut mirrors = Vec::new();
+    for m in body.mirrors {
+        if let Ok(u) = crate::automation::validate_public_download_url(m.trim(), allow_private)
+            && crate::automation::verify_url_dns_not_private(&u, allow_private, false)
+                .await
+                .is_ok()
+        {
+            mirrors.push(u.to_string());
+        }
+    }
     let item = NewItem {
         url: trimmed.to_string(),
         file_name: body.file_name,
@@ -616,6 +670,19 @@ async fn add_metalink(
     Json(body): Json<AddMetalinkBody>,
 ) -> ApiResult<Vec<PublicDownloadItem>> {
     authorize(&state, &headers, ApiScope::DownloadsWrite)?;
+    let allow_private = state.core.settings().local_api.allow_private_network;
+    let doc = jenzo_engine::parse_metalink(body.xml.as_bytes())
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    for file in &doc.files {
+        for u in &file.urls {
+            let parsed =
+                crate::automation::validate_public_download_url(u.url.as_str(), allow_private)
+                    .map_err(|e| api_err(StatusCode::FORBIDDEN, e.to_string()))?;
+            crate::automation::verify_url_dns_not_private(&parsed, allow_private, false)
+                .await
+                .map_err(|e| api_err(StatusCode::FORBIDDEN, e.to_string()))?;
+        }
+    }
     let save_dir = match body.save_dir {
         Some(ref p) => Some(validate_managed_dir(&state.core, p)?),
         None => None,
@@ -1022,6 +1089,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.status(), 403);
+
+        // 5b. Write token rejects SSRF targets (cloud metadata / loopback / private IPs) by default
+        for ssrf_url in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://127.0.0.1:8080/internal",
+            "http://localhost/admin",
+            "http://[::1]/secret",
+            "http://192.168.1.1/config",
+        ] {
+            let r = client
+                .post(format!("{base}/api/v1/downloads"))
+                .bearer_auth(&write_tok.token)
+                .json(&serde_json::json!({ "url": ssrf_url, "start": false }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                r.status(),
+                403,
+                "expected 403 SSRF rejection for {ssrf_url}"
+            );
+        }
 
         // 6. Write token succeeds with valid URL + OpenAPI 3.1 returns 200
         let r = client

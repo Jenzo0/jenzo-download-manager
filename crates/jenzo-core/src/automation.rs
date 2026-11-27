@@ -487,7 +487,71 @@ pub fn validate_webhook_url(raw: &str, allow_private: bool) -> Result<Url> {
     Ok(url)
 }
 
-fn is_private_or_metadata_ip(ip: IpAddr) -> bool {
+/// Validates a download or RSS feed URL for automated/API surfaces against SSRF
+/// (blocks non-HTTP(S)/FTP(S) schemes, loopback, RFC1918 private ranges, CGNAT,
+/// link-local / cloud metadata `169.254.169.254`, and IPv6 ULA/link-local unless allowed).
+pub fn validate_public_download_url(raw: &str, allow_private: bool) -> Result<Url> {
+    let url = Url::parse(raw.trim()).map_err(|e| anyhow!("Invalid URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https" | "ftp" | "ftps") {
+        return Err(anyhow!("Unsupported URL scheme: {}", url.scheme()));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow!("URL missing host"))?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if !allow_private {
+        if host == "localhost"
+            || host.ends_with(".localhost")
+            || host.ends_with(".local")
+            || host == "metadata.google.internal"
+            || host == "metadata.goog"
+        {
+            return Err(anyhow!("Blocked by SSRF guard: private/local host {host}"));
+        }
+        if let Ok(ip) = host.parse::<IpAddr>()
+            && is_private_or_metadata_ip(ip)
+        {
+            return Err(anyhow!("Blocked by SSRF guard: non-public IP address {ip}"));
+        }
+    }
+    Ok(url)
+}
+
+/// Resolves `url`'s hostname and rejects it if any DNS record points to a private/loopback/metadata IP.
+/// When `strict_dns` is `false` (e.g. offline queueing without starting immediately), DNS lookup
+/// failures are ignored while any resolved private IP is still strictly rejected.
+pub async fn verify_url_dns_not_private(
+    url: &Url,
+    allow_private: bool,
+    strict_dns: bool,
+) -> Result<()> {
+    if allow_private {
+        return Ok(());
+    }
+    let Some(host) = url.host_str() else {
+        return Err(anyhow!("URL missing host"));
+    };
+    let port = url.port_or_known_default().unwrap_or(80);
+    match tokio::net::lookup_host((host, port)).await {
+        Ok(addrs) => {
+            for addr in addrs {
+                if is_private_or_metadata_ip(addr.ip()) {
+                    return Err(anyhow!(
+                        "Blocked by SSRF guard: {host} resolved to non-public IP {}",
+                        addr.ip()
+                    ));
+                }
+            }
+            Ok(())
+        }
+        Err(e) if strict_dns => Err(anyhow!("DNS lookup failed for {host}: {e}")),
+        Err(_) => Ok(()),
+    }
+}
+
+pub(crate) fn is_private_or_metadata_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_private_v4(v4),
         IpAddr::V6(v6) => is_private_v6(v6),
