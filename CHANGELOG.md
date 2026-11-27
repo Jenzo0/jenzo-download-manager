@@ -4,6 +4,25 @@ All notable features and changes for **Jenzo Download Manager** are documented i
 
 ---
 
+## [1.0.1] — 2026-11-27
+
+### 🔒 Security & Privacy Hardening
+- **Local API Symlink & Path-Traversal Fix (`api.rs`):** `validate_managed_dir` now canonicalizes target prefixes and rejects symbolic-link components outside managed folders.
+- **SSRF Protection Across Automated Surfaces (`automation.rs`, `api.rs`, `manager`):** Local API (`/api/v1/downloads`, Metalink), MCP (`jdm mcp`), and RSS/Atom feed polling now block cloud metadata (`169.254.169.254`), loopback, link-local, CGNAT, and RFC1918 private IPs by default (with opt-in `localApi.allowPrivateNetwork` while preserving full manual GUI LAN/NAS downloads).
+- **Encrypted Portable Vault on macOS & Linux (`secrets.rs`):** Replaced plaintext non-Windows portable vault storage with authenticated `JDMV1` encryption (BLAKE3 keyed stream + Encrypt-then-MAC) backed by a 256-bit OS-keyring master key (with machine-scoped fallback and `0o600` permissions on headless hosts), plus seamless migration from legacy vaults.
+- **Keychain & Header Hardening (`secrets.rs`):** Escaped and sanitized account identifiers passed to macOS `security -i`, and expanded sensitive header stripping (`X-Access-Token`, `Api-Key`, `X-Session-Token`).
+- **Clipboard Privacy (`clipboard.rs`):** Skips reading the OS clipboard entirely when monitoring is disabled and stores only a `SHA-256` digest in memory instead of raw clipboard text.
+
+### ⚡ Reliability, CI/Release & Packaging
+- **Selective SQLite Corruption Recovery (`db.rs`):** Restricted automatic database quarantine strictly to genuine SQLite corruption errors (`DatabaseCorrupt` / `NotADatabase`), preventing transient lock or permission errors from quarantining healthy databases.
+- **Lock-Poison-Free Engine & Sidecar Isolation (`jenzo-engine`, `jenzo-video`):** Migrated all `jenzo-engine` locks to `parking_lot::{Mutex, RwLock}` and removed remaining pipe `.expect()` calls in `jenzo-video`.
+- **CI & Optimized Release Builds (`.github/workflows/`):** Added `push` triggers on `main`, PR Conventional Commits validation, a pre-release `verify` test/Clippy/`cargo-deny` gate before building release artifacts, `jdm.exe` CLI bundling in the Windows portable zip, and Thin-LTO (`[profile.dist]` optimization flags) on all CI release builds.
+- **Package Manager Manifests (`packaging/`):** Fixed Winget and Homebrew Cask release asset filenames, added Arch Linux AUR `PKGBUILD`, Scoop `SHA256SUMS.txt` hash autoupdate, and `scripts/update-packaging.mjs` checksum sync automation.
+- **Focused Bilingual UI (English & Arabic RTL):** Streamlined localization exclusively to **English (`en`)** and **Arabic (`ar` — full RTL)** with 100% translation coverage.
+- **Benchmarks & Repository Hygiene:** Added top-level `scripts/benchmark.ps1`, expanded `docs/benchmarks.md` with full methodology and Thin-LTO lab results, added `docs/RECORDING_GUIDE.md`, configured `.gitattributes` (Git LFS + `export-ignore`), and added Quick Install + SmartScreen/Gatekeeper checksum guides in `README.md`.
+
+---
+
 ## [1.0.0] — 2026-11-27
 
 ### 🚀 Initial Stable Release — Unified `JDM` & `JTM` Download Suite

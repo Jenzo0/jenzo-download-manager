@@ -6,3 +6,14 @@
 *.wav binary
 *.webp binary
 *.ps1 text eol=crlf
+
+# Track heavy design source files and video loops via Git LFS to keep fresh clones lightweight.
+*.psd filter=lfs diff=lfs merge=lfs -text
+*.fig filter=lfs diff=lfs merge=lfs -text
+*.ai  filter=lfs diff=lfs merge=lfs -text
+*.mp4 filter=lfs diff=lfs merge=lfs -text
+*.mov filter=lfs diff=lfs merge=lfs -text
+
+# Exclude heavy marketing and design working directories from `git archive` source tarballs.
+marketing/** export-ignore
+design/** export-ignore

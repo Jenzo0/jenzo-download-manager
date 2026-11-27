@@ -1,22 +1,46 @@
-# Benchmarks
+# Benchmarks & Reproducible Test Methodology
 
-Jenzo's engine (`jenzo-get`, the engine's CLI example — the app uses the same engine) versus
-**aria2c 1.37.0** and **curl** on identical downloads. Every result is verified by SHA-256
-against the server's content. Reproduce with:
+Jenzo's engine (`jenzo-get`, the engine's CLI example — the desktop app and `jdm` CLI use the exact same engine) benchmarked against **aria2c 1.37.0** and **curl** on identical downloads. Every completed file is verified bit-for-bit by `SHA-256` against the server's content.
 
-```bash
-ARIA2C=/path/to/aria2c bash scripts/bench.sh --internet      # BENCH_ONLY="A B" to pick scenarios
-```
+## Reproduce Locally
+
+- **Windows (multi-trial lab measuring wall-clock time, MB/s, Peak RSS RAM & CPU):**
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/benchmark.ps1 -Trials 5 -Quick -CompareDist
+  ```
+- **Linux / macOS:**
+  ```bash
+  ARIA2C=/path/to/aria2c bash scripts/bench.sh --internet      # BENCH_ONLY="A B" to pick scenarios
+  ```
+
+## Test Methodology
+- **Test server (Scenarios A–D):** Local `jenzo-testserver` on `127.0.0.1` serving deterministic content with controlled per-connection throttling, connection caps (`HTTP 503`), and random chunk-drop fault injection.
+- **Real-internet test (Scenario E):** Public mirror (`cdimage.debian.org`, 756 MiB ISO) separated strictly from synthetic localhost scenarios.
+- **Warm vs. cold & trials:** Multi-trial lab (`scripts/benchmark.ps1`) runs `N = 5` consecutive trials per tool/scenario and reports `p50`, `mean`, `p95`, `min–max`, Peak RSS memory, and `SHA-256` pass rate.
+- **Closed-source fairness:** Closed-source tools such as IDM are intentionally omitted from timed tables because they cannot execute inside the same scripted harness. Measurements from a licensed copy are welcome via GitHub Issues.
+
+---
+
+## Multi-Trial Lab Results (`v1.0.0+`, `[profile.dist]` Thin-LTO vs. `[profile.release]`, `N = 5`)
+
+- **Machine:** Windows 11 Pro (`10.0.26300`), Intel Core i5-3470 @ 3.20 GHz (4 logical CPUs), 14.5 GiB RAM
+- **Verification:** `45/45` trials bit-for-bit `SHA-256` verified.
+- **CI Release Builds:** `.github/workflows/release.yml` ships all release binaries with the `[profile.dist]` optimization flags (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`).
+
+| Scenario | Tool | Verified | Mean Time | p95 Time | p50 Speed | Mean Speed | p95 Peak RAM |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **A · 256 MiB localhost (4 MiB/s per-conn throttle)** | `jenzo-dist-16` (Thin-LTO) | 5/5 | 5.38 s | 5.67 s | **46.4 MiB/s** | 47.8 MiB/s | 29.5 MiB |
+| **B · 512 MiB unthrottled localhost (engine + disk)** | `jenzo-release-8` | 5/5 | 4.31 s | 5.06 s | 119.3 MiB/s | 120.9 MiB/s | 101.9 MiB |
+| **B · 512 MiB unthrottled localhost (engine + disk)** | `jenzo-dist-8` (Thin-LTO) | 5/5 | 3.62 s | 3.75 s | **142.2 MiB/s (+19.2%)** | 141.6 MiB/s | 102.1 MiB |
+| **B · 512 MiB unthrottled localhost (engine + disk)** | `curl` (1 conn) | 5/5 | 3.46 s | 3.59 s | 147.8 MiB/s | 148.0 MiB/s | 6.1 MiB |
+| **C · 128 MiB localhost (max 4 conns, HTTP 503)** | `jenzo-dist-16` | 5/5 | 12.04 s | 15.26 s | **11.5 MiB/s** | 11.1 MiB | 14.9 MiB |
+| **D · 128 MiB unstable localhost (2% chunk drop)** | `jenzo-dist-16` | 5/5 | 5.38 s | 8.31 s | **28.9 MiB/s** | 26.0 MiB/s | 26.3 MiB |
+
+---
+
+## High-Core NVMe Comparison (`JDM` vs. `aria2c 1.37.0` & `curl`, 2026-10-15)
 
 **Machine:** Windows 11, 16 logical CPUs, 61 GB RAM, NVMe SSD; internet line ≈ 200 Mbit/s.
-**Server:** `jenzo-testserver` on localhost (deterministic content, per-connection throttling,
-connection limits, fault injection) for A–D; public servers for E.
-
-> **Why no IDM numbers?** IDM is closed-source and Windows-only, so it can't run in the same
-> scripted harness. Measurements from a machine with a licensed copy are welcome — open an
-> issue with your results.
-
-## Results (2026-10-15)
 
 | Scenario | Tool | Time | Average | Verified |
 |---|---|---|---|---|

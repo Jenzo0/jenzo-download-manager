@@ -2,7 +2,7 @@
   <img src="assets/brand/png/app-icon-256.png" width="128" alt="Jenzo Download Manager (JDM)">
 </p>
 
-<h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.0.0</h1>
+<h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.0.1</h1>
 
 <p align="center">
   <b>Open-Source IDM &amp; aria2 Alternative — Ultra-Fast 32-Connection Download Accelerator, BitTorrent Client (JTM), 8K Video Grabber, AI Model Hub (Hugging Face &amp; Ollama), CLI &amp; MCP Server.</b><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-7c78ff?style=for-the-badge&logo=github"></a>
+  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.0.1" src="https://img.shields.io/badge/release-v1.0.1-7c78ff?style=for-the-badge&logo=github"></a>
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases"><img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/Jenzo0/jenzo-download-manager/total?style=for-the-badge&color=2fcbe6&logo=github"></a>
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-00e5ff?style=for-the-badge&logo=windows"></a>
   <a href="Cargo.toml"><img alt="Built with Rust & Tauri" src="https://img.shields.io/badge/engine-Rust%20%2B%20Tauri%20v2-ff6b4a?style=for-the-badge&logo=rust"></a>
@@ -18,14 +18,48 @@
 </p>
 
 <p align="center">
-  <a href="#-download--installation-v100"><b>⬇ Download v1.0.0</b></a> ·
-  <a href="#-dual-engine-workspace-jdm--jtm"><b>⚡ JDM & JTM Workspace</b></a> ·
-  <a href="#-complete-feature-tour--visual-gallery"><b>📸 Feature Tour & Screenshots</b></a> ·
-  <a href="#-speed--performance-benchmarks-jdm-vs-competitors"><b>📊 Speed Benchmarks vs IDM / qBittorrent / aria2c</b></a> ·
-  <a href="#-architecture--why-jdm-is-faster"><b>🧠 How the Engine Works</b></a> ·
-  <a href="#-build-from-source"><b>🛠 Build from Source</b></a> ·
-  <a href="#-support-the-developer"><b>💜 Support Developer</b></a>
+  <a href="#-quick-install-1-line"><b>⚡ Quick Install</b></a> ·
+  <a href="#-download--installation"><b>⬇ Downloads</b></a> ·
+  <a href="#-dual-engine-workspace-jdm--jtm"><b>🚀 JDM & JTM Workspace</b></a> ·
+  <a href="#-complete-feature-tour--visual-gallery"><b>📸 Feature Tour</b></a> ·
+  <a href="#-speed--performance-benchmarks-jdm-vs-competitors"><b>📊 Benchmarks</b></a> ·
+  <a href="#-architecture--why-jdm-is-faster"><b>🧠 Architecture</b></a> ·
+  <a href="#-build-from-source"><b>🛠 Build</b></a> ·
+  <a href="#-support-the-developer"><b>💜 Support</b></a>
 </p>
+
+<!-- Hero Demo Slot: replace src with docs/screenshots/hero-demo.gif once recorded (see docs/RECORDING_GUIDE.md) -->
+<p align="center">
+  <a href="docs/RECORDING_GUIDE.md">
+    <img src="docs/screenshots/jdm-main-window.png" width="960" alt="Jenzo Download Manager (JDM & JTM) — 32-Connection Work-Stealing Engine, BitTorrent Client & Remote ZIP Inspector">
+  </a>
+  <br>
+  <sub><b>JDM ↔ JTM Morphing Switcher · 32-Connection Dynamic Work-Stealing Lanes · Remote <code>.ZIP</code> Inspector · Zero 99% Stitch Freeze</b></sub>
+</p>
+
+---
+
+## ⚡ Quick Install (1-Line)
+
+Prefer package managers? Ready-to-use manifests live in [`packaging/`](packaging/README.md) alongside direct binaries on **[GitHub Releases](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)**:
+
+```powershell
+# Windows (Scoop — portable JDM GUI + jdm CLI)
+scoop install https://raw.githubusercontent.com/Jenzo0/jenzo-download-manager/main/packaging/scoop/jenzo.json
+
+# Windows (Winget manifest — after winget-pkgs submission)
+winget install Jenzo.JenzoDownloadManager
+```
+
+```bash
+# macOS (Homebrew Cask template)
+brew install --cask packaging/homebrew/jenzo-download-manager.rb
+
+# Arch Linux (AUR PKGBUILD)
+makepkg -si -p packaging/aur/PKGBUILD
+```
+
+> **Direct Installers:** Grab `.exe`, `.msi`, Portable `.zip`, `.dmg` (Apple Silicon / Intel), `.AppImage`, `.deb`, or `.rpm` directly from **[GitHub Releases](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)** — every asset is covered by `SHA256SUMS.txt`.
 
 ---
 
@@ -175,7 +209,7 @@ JDM integrates natively with **Google Chrome, Microsoft Edge, Brave, Opera, Viva
 Why is **Jenzo Download Manager (`JDM` & `JTM`)** significantly faster and lighter than traditional download managers and BitTorrent clients?
 
 ### 1. Direct Download Speed Benchmark (`JDM` vs. `curl` & `aria2c`)
-Reproducibly measured on Windows 11 (16 logical CPUs, 61 GB RAM, NVMe SSD; ~200 Mbit/s internet line), with every completed file verified by `SHA-256` ([full benchmark methodology & script](docs/benchmarks.md)). Closed-source tools such as IDM are intentionally omitted from the timed table because they cannot run inside the same scripted harness.
+Reproducibly measured via [`scripts/benchmark.ps1`](scripts/benchmark.ps1) / [`scripts/bench.sh`](scripts/bench.sh) on Windows 11 (16 logical CPUs, 61 GB RAM, NVMe SSD; ~200 Mbit/s line), plus a 5-trial Thin-LTO `[profile.dist]` lab run (`+19.2%` p50 throughput, `-25.9%` p95 time — shipped in CI releases), with every completed file verified by `SHA-256` ([full methodology & tables](docs/benchmarks.md)). Closed-source tools such as IDM are intentionally omitted from the timed table because they cannot run inside the same scripted harness.
 
 | Benchmark Scenario | `curl` (1 conn) | `aria2c` (`-x16 -s16` / `-x8 -s8`) | **Jenzo (`JDM` 8–16 conns)** |
 | :--- | :---: | :---: | :---: |
@@ -243,40 +277,51 @@ flowchart LR
 
 ---
 
-## ✨ Highlights in `v1.0.0`
+## ✨ Highlights in `v1.0.1`
 
-- **⚡ Adaptive Engine & Smart Mirrors:** Deterministic adaptive connection scaling, EWMA latency/throughput-ranked mirrors, pure-Rust Metalink v3/v4 import, optional network interface binding, and streaming **BLAKE3 / SHA-512 / SHA-256** verification.
+- **⚡ Adaptive Engine & Thin-LTO Releases:** Deterministic adaptive connection scaling, EWMA latency/throughput-ranked mirrors, pure-Rust Metalink v3/v4 import, optional network interface binding, streaming **BLAKE3 / SHA-512 / SHA-256** verification, and Thin-LTO (`[profile.dist]`) CI release builds.
 - **🧲 JTM BitTorrent Engine:** Live swarm telemetry (`live`/`seen`/`connecting`/`TCP`/`uTP`), per-file progress bars and selective downloads, one-click Tracker Booster, configurable listen port, UPnP port forwarding, and DHT controls.
-- **🤖 AI Model Center, Automation, CLI & Safe MCP:** Native Hugging Face, Ollama Registry, and GitHub Releases model downloads, multi-condition routing rules, RSS/Atom auto-downloads, SSRF-hardened webhooks, opt-in localhost REST/SSE/OpenAPI 3.1 API, standalone **`jdm`** CLI, and safe **`jdm mcp`** stdio server.
-- **🔒 Security-by-Design & True AMOLED UI:** OS Credential Vault + Portable DPAPI encryption, pure-Rust safe archive extraction, in-app zero-secret **Diagnostics Center**, Liquid Glass / Dark / Light / **AMOLED** themes, 10 languages (including Arabic RTL), and MV3 extensions with domain-level cookie privacy policies.
+- **🤖 AI Model Center, Automation, CLI & Safe MCP:** Native Hugging Face, Ollama Registry, and GitHub Releases model downloads, multi-condition routing rules, RSS/Atom auto-downloads, SSRF-hardened API/MCP/RSS/webhooks, opt-in localhost REST/SSE/OpenAPI 3.1 API, standalone **`jdm`** CLI, and safe **`jdm mcp`** stdio server.
+- **🔒 Security-by-Design & True AMOLED UI:** OS Credential Vault + encrypted Portable vault (Windows DPAPI / BLAKE3 `JDMV1` on macOS & Linux), SSRF-hardened API/MCP/RSS/webhooks, pure-Rust safe archive extraction, in-app zero-secret **Diagnostics Center**, Liquid Glass / Dark / Light / **AMOLED** themes, **English & Arabic (full RTL)**, and MV3 extensions with domain-level cookie privacy policies.
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete feature list.
 
 ---
 
-## ⬇ Download & Installation (`v1.0.0`)
+## ⬇ Download & Installation
 
 Every package is published on the **[GitHub Releases page](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)** — this repository contains **source code only**.
 Windows, Linux and macOS packages are built automatically by [GitHub Actions](.github/workflows/release.yml) from this exact source.
 
-| Platform | Package | Notes |
+| Platform | Package (`v1.0.1`) | Notes |
 | :--- | :--- | :--- |
-| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.0.0_x64-setup.exe` | **Recommended.** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
-| 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.0.0_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
-| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.0.0-windows-x64-portable.zip` | **No install** — unzip and run `jenzo.exe` (includes `jdm.exe` CLI & extensions; settings stay in `./data`). |
-| 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.0.0_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
-| 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.0.0_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
-| 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.0.0-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
-| 🍎 **macOS 11+ Apple Silicon (M1–M4)** | `Jenzo.Download.Manager_1.0.0_aarch64.dmg` | Drag to *Applications*. The browser extension is inside the DMG. |
-| 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.0.0_x64.dmg` | Same as above, for Intel Macs. |
+| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.0.1_x64-setup.exe` | **Recommended.** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
+| 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.0.1_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
+| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.0.1-windows-x64-portable.zip` | **No install** — unzip and run `jenzo.exe` (includes `jdm.exe` CLI & extensions; settings stay in `./data`). |
+| 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.0.1_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
+| 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.0.1_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
+| 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.0.1-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
+| 🍎 **macOS 11+ Apple Silicon (M1–M4)** | `Jenzo.Download.Manager_1.0.1_aarch64.dmg` | Drag to *Applications*. The browser extension is inside the DMG. |
+| 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.0.1_x64.dmg` | Same as above, for Intel Macs. |
 | 🌐 **Chromium extension** | `jenzo-chromium.zip` | Chrome, Edge, Brave, Opera, Vivaldi, Chromium (Manifest V3). |
 | 🦊 **Firefox extension** | `jenzo-firefox.zip` | Firefox & Zen Browser. |
 
-Verify any file against `SHA256SUMS.txt` on the release page.
+Verify any downloaded installer against `SHA256SUMS.txt` on the release page:
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\Jenzo.Download.Manager_*_x64-setup.exe -Algorithm SHA256
+```
+
+```bash
+# macOS / Linux
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
 
 > [!NOTE]
-> **macOS:** the app is ad-hoc signed (not notarized). On first launch, right-click the app → **Open**, or run
-> `xattr -dr com.apple.quarantine "/Applications/Jenzo Download Manager.app"`.
+> **Unsigned Open-Source Builds (SmartScreen & Gatekeeper):** Because JDM is free, community-funded open-source software without a paid EV Authenticode or Apple Developer ID certificate, every binary is built transparently from source by GitHub Actions and verified via `SHA256SUMS.txt`.
+> - **Windows SmartScreen:** Click **More info → Run anyway** on first launch after verifying the SHA-256 checksum.
+> - **macOS Gatekeeper:** The app is ad-hoc signed (not notarized). On first launch, right-click the app → **Open**, or run `xattr -dr com.apple.quarantine "/Applications/Jenzo Download Manager.app"`.
 
 ### Installing the Browser Extension in 3 Clicks
 1. Open **Jenzo Download Manager (`JDM`)** and go to **Settings (`Ctrl + ,`) → Browser integration**.
@@ -288,7 +333,7 @@ Verify any file against `SHA256SUMS.txt` on the release page.
 ## 🛠 Build from Source
 
 ### Prerequisites
-- **Rust** stable toolchain (`1.88+`, Edition 2024) and **Node.js** `20+` with `npm`
+- **Rust** stable toolchain (`1.88+`, Edition 2024) and **Node.js** `20+` (CI uses Node `24`) with `npm`
 - **Windows:** Visual Studio C++ Build Tools (MSVC) + WebView2 Runtime
 - **Linux:** `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev`
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`)

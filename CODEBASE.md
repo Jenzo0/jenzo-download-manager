@@ -1,6 +1,6 @@
 # Jenzo Download Manager — Codebase Architecture & Reference
 
-> **Version:** 1.0.0  
+> **Version:** 1.0.1  
 > **Repository:** `jenzo-download-manager`  
 > **Tech Stack:** Rust (Workspace, Tokio, Reqwest, Rusqlite, Axum, Librqbit), Tauri 2.12, React 19, TypeScript, Vite 8, Zustand, Browser Extension (MV3).
 

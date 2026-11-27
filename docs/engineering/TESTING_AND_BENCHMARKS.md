@@ -11,11 +11,11 @@
 | **Supply Chain (CI)** | `cargo deny check` & `npm audit --omit=dev --audit-level=high` | License compliance, CVE advisories, source registry pinning. |
 
 ## Benchmark Honesty Standard
-- Verified numbers live in [`source/docs/benchmarks.md`](../benchmarks.md) and are reproduced with `scripts/bench.sh`.
+- Verified numbers live in [`docs/benchmarks.md`](../benchmarks.md) and are reproduced with `scripts/benchmark.ps1` (Windows) or `scripts/bench.sh` (Linux/macOS).
 - Localhost synthetic scenarios (`A–D` via `jenzo-testserver`) are strictly separated from real-internet runs (`E`).
 - Closed-source tools without scripted harness parity (e.g., IDM) are not given estimated throughput figures.
 - Disk I/O is accurately described as **Direct Positioned Sparse Writes** (`seek_write` / `write_all_at` + `FSCTL_SET_SPARSE` / `fallocate`), never misrepresented as kernel zero-copy (`splice`/`sendfile`).
-- Multi-trial automated Benchmark Lab lives in [`source/scripts/bench-lab/`](../../scripts/bench-lab/README.md) (`run-bench.ps1` for Windows, `run-bench.sh` for Linux/macOS), outputting raw CSV, raw JSON, and statistical Markdown (`min`, `p50`, `mean`, `p95`, `max`, peak RAM, SHA-256 verification rate).
+- Multi-trial automated Benchmark Lab lives in [`scripts/bench-lab/`](../../scripts/bench-lab/README.md) (`run-bench.ps1` for Windows, `run-bench.sh` for Linux/macOS), outputting raw CSV, raw JSON, and statistical Markdown (`min`, `p50`, `mean`, `p95`, `max`, peak RAM, SHA-256 verification rate).
 
 ## Recorded `v1.0.0` Benchmark Lab Run (`N = 5` Trials, Quick Profile)
 
