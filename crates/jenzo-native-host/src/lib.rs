@@ -39,7 +39,7 @@ pub const CHROME_EXTENSION_ID: &str = "gkjhkpplhodplkeeefopddeaggdlcile";
 /// Firefox Add-ons (`jenzo@jenzo.dev` was already taken there).
 pub const FIREFOX_EXTENSION_ID: &str = "jenzo@jenzo.dev";
 
-/// Earlier Firefox IDs that may still connect: copies loaded by hand before Jenzo 1.1.6.
+/// Legacy Firefox add-on IDs kept for native messaging compatibility.
 pub const LEGACY_FIREFOX_EXTENSION_IDS: &[&str] = &["jenzo@jenzo.dev"];
 
 /// Every Firefox extension ID the host manifest allows (the current one first).

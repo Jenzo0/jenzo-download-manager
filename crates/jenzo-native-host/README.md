@@ -109,7 +109,7 @@ jenzo-native-host --version | --help
 
 Browsers: `chrome`, `chromium`, `edge`, `brave`, `vivaldi`, `opera`, `chrome-for-testing`,
 `firefox` (`all` = default). Default extension IDs: Chromium `gkjhkpplhodplkeeefopddeaggdlcile`,
-Firefox `jenzo@jenzo.dev` (and `jenzo@jenzo.dev`, used before 1.1.6).
+Firefox `jenzo@jenzo.dev`.
 
 ## Where registration writes
 

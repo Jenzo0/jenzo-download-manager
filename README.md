@@ -5,12 +5,13 @@
 <h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.0.0</h1>
 
 <p align="center">
-  <b>One Unified Engine for Ultra-Fast 32-Connection Direct Downloads, 8K Video Grabbing, AI Models, CLI/MCP & High-Speed BitTorrent.</b><br>
-  Built natively in <b>Rust + Tauri v2 + React 19</b> — Zero Bloat · Zero Ads · Zero Telemetry · Instant Startup.
+  <b>Open-Source IDM &amp; aria2 Alternative — Ultra-Fast 32-Connection Download Accelerator, BitTorrent Client (JTM), 8K Video Grabber, AI Model Hub (Hugging Face &amp; Ollama), CLI &amp; MCP Server.</b><br>
+  Built natively in <b>Rust + Tauri v2 + React 19</b> for <b>Windows, macOS &amp; Linux</b> — Zero Bloat · Zero Ads · Zero Telemetry · Instant Startup.
 </p>
 
 <p align="center">
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-7c78ff?style=for-the-badge&logo=github"></a>
+  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases"><img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/Jenzo0/jenzo-download-manager/total?style=for-the-badge&color=2fcbe6&logo=github"></a>
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-00e5ff?style=for-the-badge&logo=windows"></a>
   <a href="Cargo.toml"><img alt="Built with Rust & Tauri" src="https://img.shields.io/badge/engine-Rust%20%2B%20Tauri%20v2-ff6b4a?style=for-the-badge&logo=rust"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-10b981?style=for-the-badge"></a>
