@@ -20,8 +20,14 @@ use crate::segmented::table::WorkerId;
 use auth::AuthState;
 use client::ClientSpec;
 
-/// How long a failing mirror is not used.
-const MIRROR_BENCH: Duration = Duration::from_secs(60);
+/// Initial bench duration for a failing mirror (doubles on consecutive failures up to 5 min).
+const MIRROR_BENCH_BASE: Duration = Duration::from_secs(30);
+/// Maximum bench duration for a failing mirror.
+const MIRROR_BENCH_MAX: Duration = Duration::from_secs(300);
+/// Primary temporary bench duration when healthy validated mirrors exist and primary repeatedly fails.
+const PRIMARY_FAILOVER_BENCH: Duration = Duration::from_secs(15);
+/// EWMA smoothing factor for per-source latency and throughput updates.
+const SOURCE_EWMA_ALPHA: f64 = 0.30;
 
 /// Which source a URL came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,23 +36,87 @@ pub(crate) enum SourceRef {
     Mirror(usize),
 }
 
+#[derive(Debug, Default, Clone)]
+struct SourceMetrics {
+    /// Smoothed TTFB latency in milliseconds (`0.0` = not yet measured).
+    latency_ms: f64,
+    /// Smoothed transfer speed in bytes/sec (`0.0` = not yet measured).
+    throughput_bps: f64,
+    /// Number of completed stream throughput samples.
+    samples: u32,
+    /// Active streams currently pulling bytes from this source.
+    active: usize,
+    /// Consecutive failures (resets on any successful response).
+    failures: u32,
+    benched_until: Option<Instant>,
+}
+
+impl SourceMetrics {
+    fn is_benched(&self, now: Instant) -> bool {
+        self.benched_until.is_some_and(|t| now < t)
+    }
+
+    fn record_latency(&mut self, rtt: Duration) {
+        let ms = (rtt.as_secs_f64() * 1000.0).max(0.1);
+        if self.latency_ms <= 0.0 {
+            self.latency_ms = ms;
+        } else {
+            self.latency_ms += SOURCE_EWMA_ALPHA * (ms - self.latency_ms);
+        }
+        self.failures = 0;
+    }
+
+    fn record_transfer(&mut self, bytes: u64, elapsed: Duration) {
+        if bytes < 16 * 1024 || elapsed < Duration::from_millis(2) {
+            return;
+        }
+        let bps = bytes as f64 / elapsed.as_secs_f64();
+        if self.throughput_bps <= 0.0 {
+            self.throughput_bps = bps;
+        } else {
+            self.throughput_bps += SOURCE_EWMA_ALPHA * (bps - self.throughput_bps);
+        }
+        self.samples = self.samples.saturating_add(1);
+        self.failures = 0;
+    }
+
+    /// Higher score = preferred source. Divides base performance by `(1 + active)` so multiple
+    /// concurrent workers spread proportionally to each mirror's measured throughput.
+    fn score(&self) -> f64 {
+        let base = if self.throughput_bps > 0.0 {
+            // Mild latency tie-breaker alongside real measured throughput.
+            let lat_factor = 1.0 / (1.0 + (self.latency_ms / 2000.0));
+            self.throughput_bps * lat_factor
+        } else if self.latency_ms > 0.0 {
+            // Before throughput data arrives, favor lower TTFB latency.
+            10_000_000.0 / (self.latency_ms + 5.0)
+        } else {
+            1_000_000.0
+        };
+        let penalty = 1.0 / (1.0 + self.failures as f64);
+        (base * penalty) / (1.0 + self.active as f64)
+    }
+}
+
 #[derive(Debug)]
 struct Mirror {
     url: Url,
     final_url: Option<Url>,
     validated: bool,
-    benched_until: Option<Instant>,
+    metrics: SourceMetrics,
 }
 
 #[derive(Debug)]
 struct SourcesInner {
     original: Url,
     final_url: Option<Url>,
+    primary: SourceMetrics,
+    primary_first_byte: Option<u8>,
     mirrors: Vec<Mirror>,
 }
 
-/// Primary URL (+ its redirect target) and validated mirrors; workers are distributed over
-/// them round-robin.
+/// Primary URL (+ its redirect target) and validated mirrors; workers are routed using EWMA
+/// latency/throughput ranking with automatic load-balancing and failure benching.
 #[derive(Debug)]
 pub(crate) struct Sources {
     inner: Mutex<SourcesInner>,
@@ -58,13 +128,15 @@ impl Sources {
             inner: Mutex::new(SourcesInner {
                 original,
                 final_url,
+                primary: SourceMetrics::default(),
+                primary_first_byte: None,
                 mirrors: mirrors
                     .iter()
                     .map(|u| Mirror {
                         url: u.clone(),
                         final_url: None,
                         validated: false,
-                        benched_until: None,
+                        metrics: SourceMetrics::default(),
                     })
                     .collect(),
             }),
@@ -75,29 +147,77 @@ impl Sources {
         self.inner.lock().expect("sources lock")
     }
 
-    /// Picks the source for a worker: `(source, url, url_is_redirect_target)`.
+    fn metrics_mut(g: &mut SourcesInner, src: SourceRef) -> Option<&mut SourceMetrics> {
+        match src {
+            SourceRef::Primary => Some(&mut g.primary),
+            SourceRef::Mirror(i) => g.mirrors.get_mut(i).map(|m| &mut m.metrics),
+        }
+    }
+
+    /// Picks the highest-ranked usable source for a worker: `(source, url, url_is_redirect_target)`.
     pub(crate) fn pick(&self, worker: WorkerId) -> (SourceRef, Url, bool) {
         let g = self.lock();
         let now = Instant::now();
-        let usable: Vec<usize> = g
+        let mut candidates: Vec<(SourceRef, &SourceMetrics)> =
+            Vec::with_capacity(g.mirrors.len() + 1);
+
+        let usable_mirrors: Vec<(usize, &Mirror)> = g
             .mirrors
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.validated && m.benched_until.is_none_or(|t| now >= t))
-            .map(|(i, _)| i)
+            .filter(|(_, m)| m.validated && !m.metrics.is_benched(now))
             .collect();
-        let slot = worker as usize % (usable.len() + 1);
-        if slot == 0 {
-            match &g.final_url {
+
+        // Include Primary unless it is temporarily benched AND at least one healthy mirror exists.
+        if !g.primary.is_benched(now) || usable_mirrors.is_empty() {
+            candidates.push((SourceRef::Primary, &g.primary));
+        }
+        for (i, m) in usable_mirrors {
+            candidates.push((SourceRef::Mirror(i), &m.metrics));
+        }
+
+        let chosen = if candidates.len() == 1 {
+            candidates[0].0
+        } else {
+            let any_measured = candidates
+                .iter()
+                .any(|(_, m)| m.throughput_bps > 0.0 || m.latency_ms > 0.0 || m.active > 0);
+            if !any_measured {
+                // Before any telemetry exists, spread workers deterministically across all sources.
+                candidates[worker as usize % candidates.len()].0
+            } else if let Some((unexplored, _)) = candidates
+                .iter()
+                .find(|(_, m)| m.samples == 0 && m.active == 0)
+            {
+                // Newly validated mirror gets a single exploration request so its true throughput
+                // is measured immediately instead of starving behind Primary.
+                *unexplored
+            } else {
+                // Rank by EWMA score / (1 + active); break near-ties via worker slot.
+                let best_score = candidates
+                    .iter()
+                    .map(|(_, m)| m.score())
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let tied: Vec<SourceRef> = candidates
+                    .iter()
+                    .filter(|(_, m)| m.score() >= best_score * 0.98)
+                    .map(|(s, _)| *s)
+                    .collect();
+                tied[worker as usize % tied.len()]
+            }
+        };
+
+        match chosen {
+            SourceRef::Primary => match &g.final_url {
                 Some(f) => (SourceRef::Primary, f.clone(), true),
                 None => (SourceRef::Primary, g.original.clone(), false),
-            }
-        } else {
-            let i = usable[slot - 1];
-            let m = &g.mirrors[i];
-            match &m.final_url {
-                Some(f) => (SourceRef::Mirror(i), f.clone(), true),
-                None => (SourceRef::Mirror(i), m.url.clone(), false),
+            },
+            SourceRef::Mirror(i) => {
+                let m = &g.mirrors[i];
+                match &m.final_url {
+                    Some(f) => (SourceRef::Mirror(i), f.clone(), true),
+                    None => (SourceRef::Mirror(i), m.url.clone(), false),
+                }
             }
         }
     }
@@ -142,20 +262,92 @@ impl Sources {
         }
     }
 
-    /// Takes a failing mirror out of rotation for a while.
-    pub(crate) fn bench(&self, src: SourceRef) {
-        if let SourceRef::Mirror(i) = src
-            && let Some(m) = self.lock().mirrors.get_mut(i)
-        {
-            m.benched_until = Some(Instant::now() + MIRROR_BENCH);
+    /// Marks an active stream opened on `src` (must be paired with [`Sources::release_stream`]).
+    pub(crate) fn acquire_stream(&self, src: SourceRef) {
+        let mut g = self.lock();
+        if let Some(m) = Self::metrics_mut(&mut g, src) {
+            m.active = m.active.saturating_add(1);
         }
     }
 
-    /// Marks a mirror as validated (same size as the primary).
+    /// Releases an active stream on `src` and updates its EWMA throughput.
+    pub(crate) fn release_stream(&self, src: SourceRef, bytes: u64, elapsed: Duration) {
+        let mut g = self.lock();
+        if let Some(m) = Self::metrics_mut(&mut g, src) {
+            m.active = m.active.saturating_sub(1);
+            m.record_transfer(bytes, elapsed);
+        }
+    }
+
+    /// Records a measured TTFB latency for `src`.
+    pub(crate) fn record_latency(&self, src: SourceRef, rtt: Duration) {
+        let mut g = self.lock();
+        if let Some(m) = Self::metrics_mut(&mut g, src) {
+            m.record_latency(rtt);
+        }
+    }
+
+    /// Takes a failing mirror (or degraded primary when healthy mirrors exist) out of rotation.
+    pub(crate) fn bench(&self, src: SourceRef) {
+        let mut g = self.lock();
+        let now = Instant::now();
+        match src {
+            SourceRef::Mirror(i) => {
+                if let Some(m) = g.mirrors.get_mut(i) {
+                    let shift = m.metrics.failures.min(4);
+                    m.metrics.failures = m.metrics.failures.saturating_add(1);
+                    let wait = MIRROR_BENCH_BASE
+                        .saturating_mul(1u32 << shift)
+                        .min(MIRROR_BENCH_MAX);
+                    m.metrics.benched_until = Some(now + wait);
+                }
+            }
+            SourceRef::Primary => {
+                g.primary.failures = g.primary.failures.saturating_add(1);
+                let has_healthy_mirror = g
+                    .mirrors
+                    .iter()
+                    .any(|m| m.validated && !m.metrics.is_benched(now));
+                if has_healthy_mirror && g.primary.failures >= 2 {
+                    g.primary.benched_until = Some(now + PRIMARY_FAILOVER_BENCH);
+                }
+            }
+        }
+    }
+
+    /// Records the primary file's first byte (offset 0) for mirror byte-parity verification.
+    pub(crate) fn set_primary_first_byte(&self, byte: u8) {
+        let mut g = self.lock();
+        if g.primary_first_byte.is_none() {
+            g.primary_first_byte = Some(byte);
+        }
+    }
+
+    /// Returns the primary file's first byte if known.
+    pub(crate) fn primary_first_byte(&self) -> Option<u8> {
+        self.lock().primary_first_byte
+    }
+
+    /// Marks a mirror as validated (same size and byte parity as primary) with optional initial
+    /// measured probe latency.
+    #[cfg(test)]
     pub(crate) fn validate_mirror(&self, i: usize, final_url: Option<Url>) {
+        self.validate_mirror_with_latency(i, final_url, None);
+    }
+
+    /// Marks a mirror as validated and seeds its EWMA latency from the validation probe.
+    pub(crate) fn validate_mirror_with_latency(
+        &self,
+        i: usize,
+        final_url: Option<Url>,
+        rtt: Option<Duration>,
+    ) {
         if let Some(m) = self.lock().mirrors.get_mut(i) {
             m.validated = true;
             m.final_url = final_url.filter(|f| *f != m.url);
+            if let Some(rtt) = rtt {
+                m.metrics.record_latency(rtt);
+            }
         }
     }
 
@@ -176,6 +368,7 @@ impl Sources {
         let mut g = self.lock();
         g.final_url = final_url.filter(|f| *f != url);
         g.original = url;
+        g.primary = SourceMetrics::default();
     }
 }
 
@@ -394,5 +587,37 @@ mod tests {
         assert_eq!(s.pick(0), (SourceRef::Primary, f, true));
         s.drop_final(SourceRef::Primary);
         assert_eq!(s.pick(0), (SourceRef::Primary, p, false));
+    }
+
+    #[test]
+    fn ranked_mirrors_prefer_higher_ewma_throughput_and_failover() {
+        let p = Url::parse("https://primary.example/file.bin").unwrap();
+        let slow = Url::parse("https://slow.example/file.bin").unwrap();
+        let fast = Url::parse("https://fast.example/file.bin").unwrap();
+        let s = Sources::new(p, None, &[slow, fast]);
+        s.validate_mirror_with_latency(0, None, Some(Duration::from_millis(250)));
+        s.validate_mirror_with_latency(1, None, Some(Duration::from_millis(15)));
+
+        // Seed real throughput samples on all three sources.
+        s.record_latency(SourceRef::Primary, Duration::from_millis(80));
+        s.release_stream(SourceRef::Primary, 2 * (1 << 20), Duration::from_secs(1)); // 2 MiB/s
+        s.release_stream(SourceRef::Mirror(0), 512 * 1024, Duration::from_secs(1)); // 0.5 MiB/s
+        s.release_stream(SourceRef::Mirror(1), 20 * (1 << 20), Duration::from_secs(1)); // 20 MiB/s
+
+        // Fastest mirror (20 MiB/s) should be chosen first!
+        assert_eq!(s.pick(0).0, SourceRef::Mirror(1));
+
+        // Even with 1 active worker on Mirror(1) (effective 10 MiB/s), it still beats Primary (2 MiB/s).
+        s.acquire_stream(SourceRef::Mirror(1));
+        assert_eq!(s.pick(1).0, SourceRef::Mirror(1));
+
+        // If Mirror(1) is benched, Primary (2 MiB/s) beats Slow Mirror(0) (0.5 MiB/s).
+        s.bench(SourceRef::Mirror(1));
+        assert_eq!(s.pick(2).0, SourceRef::Primary);
+
+        // If Primary fails twice consecutively, failover automatically routes to Mirror(0).
+        s.bench(SourceRef::Primary);
+        s.bench(SourceRef::Primary);
+        assert_eq!(s.pick(3).0, SourceRef::Mirror(0));
     }
 }

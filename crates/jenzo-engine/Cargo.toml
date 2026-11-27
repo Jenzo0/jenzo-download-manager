@@ -28,6 +28,9 @@ mime_guess = { workspace = true }
 sha2 = { workspace = true }
 sha1 = { workspace = true }
 md-5 = { workspace = true }
+blake3 = { workspace = true }
+quick-xml = "0.42"
+network-interface = "2.0"
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 rustls-platform-verifier = "0.7"
 http-auth = "0.1.10"

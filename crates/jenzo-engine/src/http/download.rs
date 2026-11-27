@@ -64,6 +64,7 @@ pub(crate) fn build_ctx(
             .unwrap_or_else(|| cfg.user_agent.clone()),
         tls: engine.tls()?,
         pool_max_idle: 1,
+        local_address: req.local_address.or(cfg.local_address),
     };
     Ok(Arc::new(HttpCtx {
         spec,
@@ -124,16 +125,27 @@ struct HttpUrlChanger {
     job: Arc<JobShared>,
 }
 
-/// Fetches `[0, 1)` of `url` and returns `(total, strong etag, final url)`.
+/// Fetches `[0, 1)` of `url` and returns `(total, strong etag, final url, first byte, rtt)`.
 async fn check_url(
     ctx: &Arc<HttpCtx>,
     url: &Url,
-) -> Result<(Option<u64>, Option<String>, Url), EngineError> {
+) -> Result<
+    (
+        Option<u64>,
+        Option<String>,
+        Url,
+        Option<u8>,
+        std::time::Duration,
+    ),
+    EngineError,
+> {
     let mut f = HttpFetcher::new(ctx.clone(), u32::MAX);
+    let t0 = Instant::now();
     let resp = f
         .send(url, Some((0, Some(1))), None)
         .await
         .map_err(|e| e.error)?;
+    let rtt = t0.elapsed();
     let status = resp.status().as_u16();
     if status != 206 {
         return Err(match status {
@@ -146,7 +158,9 @@ async fn check_url(
         .and_then(|v| super::parse_content_range(&v))
         .and_then(|(_, _, t)| t);
     let etag = super::header_string(resp.headers(), reqwest::header::ETAG);
-    Ok((total, etag, resp.url().clone()))
+    let final_url = resp.url().clone();
+    let first_byte = resp.bytes().await.ok().and_then(|b| b.first().copied());
+    Ok((total, etag, final_url, first_byte, rtt))
 }
 
 impl UrlChanger for HttpUrlChanger {
@@ -159,7 +173,7 @@ impl UrlChanger for HttpUrlChanger {
             if !v.ranged {
                 return Err(EngineError::RangeNotSupported);
             }
-            let (total, etag, final_url) = check_url(&self.ctx, &url).await?;
+            let (total, etag, final_url, _, _) = check_url(&self.ctx, &url).await?;
             if total != v.total {
                 return Err(EngineError::ValidatorMismatch);
             }
@@ -181,21 +195,66 @@ impl UrlChanger for HttpUrlChanger {
     }
 }
 
-/// Validates mirrors in the background; valid ones join the rotation.
+/// Validates mirrors in parallel (bounded concurrency) in the background; mirrors matching size
+/// and byte-0 identity join the EWMA-ranked pool seeded with their measured TTFB latency.
 fn spawn_mirror_validation(ctx: Arc<HttpCtx>, job: Arc<JobShared>) {
     let mirrors = ctx.sources.mirror_urls();
     if mirrors.is_empty() {
         return;
     }
     tokio::spawn(async move {
-        for (i, url) in mirrors.into_iter().enumerate() {
-            let check = tokio::select! {
-                r = check_url(&ctx, &url) => r,
-                _ = job.stop.cancelled() => return,
+        let mut set = tokio::task::JoinSet::new();
+        let mut iter = mirrors.into_iter().enumerate();
+        let spawn_one = |set: &mut tokio::task::JoinSet<_>, i: usize, url: Url| {
+            let ctx = ctx.clone();
+            let stop = job.stop.clone();
+            set.spawn(async move {
+                let res = tokio::select! {
+                    r = check_url(&ctx, &url) => Some(r),
+                    _ = stop.cancelled() => None,
+                };
+                (i, url, res)
+            });
+        };
+        for _ in 0..4 {
+            if let Some((i, url)) = iter.next() {
+                spawn_one(&mut set, i, url);
+            }
+        }
+        while let Some(joined) = set.join_next().await {
+            if job.stop.is_cancelled() {
+                return;
+            }
+            if let Some((i, url)) = iter.next() {
+                spawn_one(&mut set, i, url);
+            }
+            let Ok((i, url, Some(check))) = joined else {
+                continue;
             };
+            let v = ctx.validators();
             match check {
-                Ok((total, _, final_url)) if total.is_some() && total == ctx.validators().total => {
-                    ctx.sources.validate_mirror(i, Some(final_url));
+                Ok((total, etag, final_url, first_byte, rtt))
+                    if total.is_some() && total == v.total =>
+                {
+                    // Same-origin strong ETag mismatch rejects stale mirrors immediately.
+                    if final_url.origin() == ctx.sources.original().origin()
+                        && let (Some(a), Some(b)) =
+                            (strong_etag(v.etag.as_deref()), strong_etag(etag.as_deref()))
+                        && a != b
+                    {
+                        tracing::info!(%url, "mirror rejected: ETag mismatch");
+                        continue;
+                    }
+                    // Byte-0 parity check when primary's first byte has already been observed.
+                    if let (Some(expected_b0), Some(got_b0)) =
+                        (ctx.sources.primary_first_byte(), first_byte)
+                        && expected_b0 != got_b0
+                    {
+                        tracing::info!(%url, "mirror rejected: first-byte content mismatch");
+                        continue;
+                    }
+                    ctx.sources
+                        .validate_mirror_with_latency(i, Some(final_url), Some(rtt));
                 }
                 Ok(_) => tracing::info!(%url, "mirror rejected: different size"),
                 Err(e) => tracing::info!(%url, error = %e, "mirror rejected"),
@@ -248,6 +307,7 @@ pub(crate) async fn run(
         max_retries: req.max_retries.unwrap_or(cfg.max_retries),
         race: ranged,
         few_requests: Default::default(),
+        transient_errors: AtomicUsize::new(0),
     });
     if ranged {
         spawn_mirror_validation(setup.ctx.clone(), job.clone());
@@ -271,6 +331,7 @@ pub(crate) async fn run(
             requested,
             initial: usize::from(cfg.initial_connections),
             cap: usize::from(cfg.max_connections_cap),
+            adaptive: cfg.adaptive_connections,
         },
     )
     .await;

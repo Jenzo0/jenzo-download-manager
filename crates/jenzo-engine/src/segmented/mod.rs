@@ -4,6 +4,7 @@
 //! Protocols (HTTP, FTP) plug in through [`RangeFetcher`]: "give me a byte stream starting at
 //! offset X (ideally ending at Y)".
 
+pub(crate) mod adaptive;
 pub(crate) mod supervisor;
 pub(crate) mod table;
 pub(crate) mod worker;
@@ -144,6 +145,8 @@ pub(crate) struct SegCtx {
     /// Set once the server rate-limited requests (`429`/`503`): from then on every request
     /// covers the whole remaining segment, minimizing the number of requests.
     pub few_requests: AtomicBool,
+    /// Transient worker errors observed since the last supervisor adaptive tick.
+    pub transient_errors: AtomicUsize,
 }
 
 impl SegCtx {

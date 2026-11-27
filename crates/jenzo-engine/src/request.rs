@@ -2,6 +2,7 @@
 //! core can persist them.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -201,12 +202,59 @@ pub enum HttpPreference {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChecksumAlgo {
-    /// MD5.
+    /// MD5 (legacy compatibility only; not collision-resistant).
     Md5,
-    /// SHA-1.
+    /// SHA-1 (legacy compatibility only; not collision-resistant).
     Sha1,
-    /// SHA-256.
+    /// SHA-256 (recommended standard cryptographic hash).
     Sha256,
+    /// SHA-512 (strong SHA-2 cryptographic hash).
+    Sha512,
+    /// BLAKE3 (modern high-throughput cryptographic hash).
+    Blake3,
+}
+
+impl ChecksumAlgo {
+    /// Parses a case-insensitive algorithm name (`sha256`, `sha-256`, `sha512`, `sha-512`,
+    /// `blake3`, `b3`, `sha1`, `sha-1`, `md5`).
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "md5" => Some(Self::Md5),
+            "sha1" | "sha-1" => Some(Self::Sha1),
+            "sha256" | "sha-256" => Some(Self::Sha256),
+            "sha512" | "sha-512" => Some(Self::Sha512),
+            "blake3" | "blake-3" | "b3" => Some(Self::Blake3),
+            _ => None,
+        }
+    }
+
+    /// Canonical lowercase identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Md5 => "md5",
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+            Self::Sha512 => "sha512",
+            Self::Blake3 => "blake3",
+        }
+    }
+
+    /// `true` for legacy compatibility algorithms (MD5, SHA-1) that should not be relied upon
+    /// against malicious tampering.
+    pub fn is_legacy(self) -> bool {
+        matches!(self, Self::Md5 | Self::Sha1)
+    }
+
+    /// Relative strength rank used when selecting the best hash from metadata (e.g. Metalink).
+    pub(crate) fn strength_rank(self) -> u8 {
+        match self {
+            Self::Md5 => 1,
+            Self::Sha1 => 2,
+            Self::Sha256 => 3,
+            Self::Sha512 => 4,
+            Self::Blake3 => 5,
+        }
+    }
 }
 
 /// Expected checksum verified after completion.
@@ -216,6 +264,30 @@ pub struct ExpectedChecksum {
     pub algo: ChecksumAlgo,
     /// Hex digest (case-insensitive).
     pub hex: String,
+}
+
+impl ExpectedChecksum {
+    /// Parses `<algo>:<hex>` (e.g. `blake3:...`, `sha512:...`, `sha256:...`) or bare hex
+    /// (inferring MD5/SHA-1/SHA-256/SHA-512 from length 32/40/64/128).
+    pub fn parse(spec: &str) -> Option<Self> {
+        let trimmed = spec.trim();
+        let (algo, hex) = match trimmed.split_once(':') {
+            Some((a, h)) => (ChecksumAlgo::parse(a)?, h),
+            None => {
+                let algo = match trimmed.len() {
+                    32 => ChecksumAlgo::Md5,
+                    40 => ChecksumAlgo::Sha1,
+                    64 => ChecksumAlgo::Sha256,
+                    128 => ChecksumAlgo::Sha512,
+                    _ => return None,
+                };
+                (algo, trimmed)
+            }
+        };
+        let hex = hex.trim().to_ascii_lowercase();
+        (!hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()))
+            .then_some(Self { algo, hex })
+    }
 }
 
 /// A download job description (HTTP(S), FTP(S)).
@@ -279,6 +351,10 @@ pub struct DownloadRequest {
     /// video around a part of it). The server must answer range requests.
     #[serde(default)]
     pub window: Option<(u64, u64)>,
+    /// Optional local IP address to bind outgoing HTTP sockets to (`None` = engine default / OS
+    /// routing table). Note: OS routing policies and VPNs still determine outbound route selection.
+    #[serde(default)]
+    pub local_address: Option<IpAddr>,
 }
 
 impl fmt::Debug for DownloadRequest {
@@ -303,6 +379,7 @@ impl fmt::Debug for DownloadRequest {
             .field("max_request_size", &self.max_request_size)
             .field("expect_file", &self.expect_file)
             .field("window", &self.window)
+            .field("local_address", &self.local_address)
             .finish()
     }
 }
@@ -334,6 +411,7 @@ impl DownloadRequest {
             max_request_size: None,
             expect_file: false,
             window: None,
+            local_address: None,
         }
     }
 }

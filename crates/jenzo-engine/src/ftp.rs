@@ -546,6 +546,7 @@ pub(crate) async fn run(
         max_retries,
         race: ranged,
         few_requests: Default::default(),
+        transient_errors: AtomicUsize::new(0),
     });
     let factory = Arc::new(FtpFactory {
         ctx,
@@ -562,6 +563,7 @@ pub(crate) async fn run(
             requested,
             initial: usize::from(cfg.initial_connections),
             cap: usize::from(cfg.max_connections_cap),
+            adaptive: cfg.adaptive_connections,
         },
     )
     .await;

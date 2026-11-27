@@ -287,6 +287,16 @@ pub(crate) fn engine_config(s: &Settings) -> EngineConfig {
             .then(|| s.connection.max_connections_per_host.min(u16::MAX as u32) as u16),
         ffmpeg_path: (!s.video.ffmpeg_path.trim().is_empty())
             .then(|| PathBuf::from(s.video.ffmpeg_path.trim())),
+        adaptive_connections: s.connection.adaptive_connections,
+        local_address: (!s.connection.bind_interface.trim().is_empty()).then(|| {
+            match jenzo_engine::resolve_local_address(&s.connection.bind_interface) {
+                Ok(ip) => Some(ip),
+                Err(e) => {
+                    tracing::warn!(iface = %s.connection.bind_interface, "bind_interface ignored: {e}");
+                    None
+                }
+            }
+        }).flatten(),
         ..EngineConfig::default()
     }
 }
@@ -312,23 +322,7 @@ pub(crate) fn http_preference(s: &Settings) -> HttpPreference {
 }
 
 fn parse_checksum(s: &str) -> Option<ExpectedChecksum> {
-    let (algo, hex) = s.split_once(':').unwrap_or_else(|| {
-        // Bare hex: infer the algorithm from its length.
-        match s.trim().len() {
-            32 => ("md5", s),
-            40 => ("sha1", s),
-            _ => ("sha256", s),
-        }
-    });
-    let algo = match algo.trim().to_ascii_lowercase().as_str() {
-        "md5" => jenzo_engine::ChecksumAlgo::Md5,
-        "sha1" | "sha-1" => jenzo_engine::ChecksumAlgo::Sha1,
-        "sha256" | "sha-256" => jenzo_engine::ChecksumAlgo::Sha256,
-        _ => return None,
-    };
-    let hex = hex.trim().to_ascii_lowercase();
-    (!hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()))
-        .then_some(ExpectedChecksum { algo, hex })
+    ExpectedChecksum::parse(s)
 }
 
 /// Serialized `DownloadRequest` for a new item (destination is filled in at start).

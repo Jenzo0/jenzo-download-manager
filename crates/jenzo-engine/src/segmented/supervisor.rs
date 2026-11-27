@@ -11,6 +11,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use url::Url;
 
+use super::adaptive::{AdaptiveController, AdaptiveSample};
 use super::table::WorkerId;
 use super::worker::run_worker;
 use super::{FetcherFactory, InitialStream, RangeFetcher, SegCtx, WorkerExit};
@@ -18,6 +19,7 @@ use crate::error::EngineError;
 use crate::job::{Command, StopReason};
 use crate::limiter::any_limited;
 use crate::progress::DownloadEvent;
+use crate::speed::SpeedMeter;
 
 /// Supervisor tick (speed meters, ramp-up, limit probing).
 const TICK: Duration = Duration::from_millis(250);
@@ -54,6 +56,8 @@ pub(crate) struct Params {
     pub initial: usize,
     /// Engine cap.
     pub cap: usize,
+    /// Enable deterministic throughput-gradient and storage-aware adaptive connection control.
+    pub adaptive: bool,
 }
 
 fn spawn_worker<F: RangeFetcher>(
@@ -88,7 +92,14 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
     let mut next_id: WorkerId = 0;
     let mut requested = params.requested.clamp(1, params.cap);
     let mut learned = ctx.host_limits.limit(&ctx.host);
-    let mut ramp = params.initial.clamp(1, requested);
+    let initial_cap = requested.min(learned.unwrap_or(usize::MAX)).max(1);
+    let mut adaptive = AdaptiveController::new(
+        params.adaptive,
+        params.initial.clamp(1, initial_cap),
+        initial_cap,
+        Instant::now(),
+    );
+    let mut speed_meter = SpeedMeter::default();
     let mut hold_until: Option<Instant> = None;
     let mut probe_backoff = PROBE_UP_FIRST;
     let mut probe_up_at = learned.map(|_| Instant::now() + probe_backoff);
@@ -104,15 +115,14 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let cap = requested.min(learned.unwrap_or(usize::MAX)).max(1);
-        ctx.target.store(cap, Ordering::Release);
-        // Ramp-up: the first `initial` connections start immediately; as soon as they all
-        // deliver data the remaining ones are opened at once.
-        if ramp < cap
-            && ctx.connected.load(Ordering::Acquire)
-                >= ramp.min(ctx.active_workers.load(Ordering::Acquire)).max(1)
-        {
-            ramp = cap;
-        }
+        adaptive.on_connected(
+            ctx.connected.load(Ordering::Acquire),
+            ctx.active_workers.load(Ordering::Acquire),
+            cap,
+            Instant::now(),
+        );
+        let target = adaptive.target(cap);
+        ctx.target.store(target, Ordering::Release);
 
         if !done && ctx.table.all_done() {
             done = true;
@@ -121,7 +131,7 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
         let stopping = ctx.stop.is_cancelled();
         if !stopping && hold_until.is_none_or(|t| Instant::now() >= t) {
             hold_until = None;
-            while ctx.active_workers.load(Ordering::Acquire) < ramp.min(cap)
+            while ctx.active_workers.load(Ordering::Acquire) < target
                 && ctx.table.has_work(ctx.race && !any_limited(&ctx.limiters))
             {
                 let fetcher = factory.create(next_id);
@@ -153,9 +163,11 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
                 match exit {
                     WorkerExit::Idle | WorkerExit::Retired | WorkerExit::Stopped => {}
                     WorkerExit::Refused { retry_after } => {
+                        let now = Instant::now();
                         let working = ctx.connected.load(Ordering::Acquire).max(1);
                         if working < cap {
                             learned = Some(working);
+                            adaptive.on_server_limit(working, now);
                             ctx.host_limits.record(&ctx.host, working);
                             ctx.job.emit(DownloadEvent::ServerLimitDetected { connections: working as u32 });
                             tracing::info!(host = %ctx.host, connections = working, "server connection limit detected");
@@ -165,7 +177,7 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
                             probe_backoff = probe_backoff.max(RATE_LIMITED_PROBE);
                         }
                         let wait = retry_after.unwrap_or(Duration::ZERO).max(probe_backoff);
-                        probe_up_at = Some(Instant::now() + wait);
+                        probe_up_at = Some(now + wait);
                         probe_backoff = (probe_backoff * 2).min(PROBE_UP_MAX);
                     }
                     WorkerExit::GaveUp(e) => {
@@ -187,8 +199,21 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
             _ = tick.tick() => {
                 let now = Instant::now();
                 ctx.table.tick(now);
+                let downloaded = ctx.table.downloaded();
+                let speed = speed_meter.update(downloaded, now);
                 let connected = ctx.connected.load(Ordering::Acquire);
-                ctx.job.update_rates(ctx.table.downloaded(), ctx.table.total(), connected as u32, cap as u32);
+                let writer_metrics = ctx.writer.metrics();
+                let transient_errors = ctx.transient_errors.swap(0, Ordering::AcqRel);
+                let new_target = adaptive.tick(AdaptiveSample {
+                    now,
+                    active_connections: connected,
+                    total_speed_bps: speed,
+                    writer_saturated: writer_metrics.saturated,
+                    transient_errors,
+                    cap,
+                });
+                ctx.target.store(new_target, Ordering::Release);
+                ctx.job.update_rates(downloaded, ctx.table.total(), connected as u32, new_target as u32);
                 if let Some(e) = ctx.writer.error() {
                     if fatal.is_none() {
                         fatal = Some(e);
@@ -209,7 +234,7 @@ pub(crate) async fn supervise<FF: FetcherFactory>(
             Some(cmd) = cmd_rx.recv() => match cmd {
                 Command::SetConnections(n) => {
                     requested = usize::from(n).clamp(1, params.cap);
-                    ramp = ramp.max(requested);
+                    adaptive.on_manual_override(requested, Instant::now());
                     if learned.is_some_and(|l| l < requested) {
                         probe_up_at = Some(Instant::now());
                     }

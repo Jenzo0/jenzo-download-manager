@@ -1,6 +1,6 @@
 # Implementation Progress Tracker
 
-> Active development branch: `feat/jdm-v1.7-security-hardening` (branched from `main` at `49ed23a` / `v1.6.1`).
+> Active development branch: `feat/jdm-v1.8-hyperspeed-engine` (branched from `feat/jdm-v1.7-security-hardening` at `fdd0fc0`; `main` remains at `49ed23a` / `v1.6.1`).
 
 ## Phase 0 — Engineering Audit & Baseline
 - [x] Full recursive source inspection across all 7 Rust crates, Tauri shell, React 19 UI, MV3 extensions, packaging, and CI workflows.
@@ -18,7 +18,7 @@
 - [x] **SEC-06:** Tightened CSP in `tauri.conf.json`.
 - [x] **BUG-01:** Fixed FFmpeg 2-pass stream specifier (`-pass:v`, `-passlogfile:v`) in `jenzo-video/src/media/shrink.rs`.
 - [x] **DB-01:** Upgraded `db.rs` to `SCHEMA_VERSION = 2` with pre-migration backups, `PRAGMA quick_check(1)` + corruption quarantine & recovery, rotating `VACUUM INTO` backups, and `url` / `(trashed, added_at)` indexes.
-- [x] **CI-01 / DOC-01:** Unified `winreg = "0.56"`, added `[profile.dist]`, `deny.toml`, `SECURITY.md`, CI format & supply-chain audit jobs, immutable release guard in `release.yml`, aligned `README.md` benchmarks/MSRV/terminology, removed legacy `prism` reference from `CHANGELOG.md`, and bumped branch manifests to `v1.7.0`.
+- [x] **CI-01 / DOC-01:** Unified `winreg = "0.56"`, added `[profile.dist]`, `deny.toml`, `SECURITY.md`, CI format & supply-chain audit jobs, immutable release guard in `release.yml`, aligned `README.md` benchmarks/MSRV/terminology, cleaned `CHANGELOG.md`, and bumped branch manifests to `v1.7.0`.
 - [x] **Verification & Build (`v1.7.0`):**
   - `cargo fmt --all -- --check` → PASS (0 diffs).
   - `cargo clippy --workspace --all-targets -- -D warnings` → PASS (0 warnings across all 7 crates).
@@ -27,7 +27,14 @@
   - `extension` (`v1.7.0`): `tsc --noEmit` PASS, Vitest **57/57 passed**, Chromium + Firefox builds PASS.
   - Windows Portable Build (`x86_64-pc-windows-msvc`): Built `build/portable/Jenzo-1.7.0-portable/` (`jenzo.exe`, `jenzo-native-host.exe`, `WebView2Loader.dll`, `portable.txt`, `extension/`) and `build/portable/Jenzo-1.7.0-windows-x64-portable.zip` (`18,075,617` bytes) while preserving `Jenzo-1.6.1-*` untouched.
 
+## Phase 2 — HyperSpeed Engine & Verified Benchmark Lab (`v1.8.0`)
+- [x] **Adaptive Connection Controller (`jenzo-engine/src/segmented/adaptive.rs`, `supervisor.rs`, `worker.rs`):** Deterministic slow-start/AIMD throughput-gradient controller with disk-saturation & zero-progress error-burst backoff, slow-connection replacement, and `Connection.adaptive_connections` setting.
+- [x] **EWMA Smart Mirrors & Metalink v3/v4 (`jenzo-engine/src/metalink.rs`, `http/mod.rs`, `http/download.rs`, `http/fetcher.rs`):** Parallel mirror validation (size + same-origin strong ETag + byte-0 parity + TTFB latency), EWMA latency/throughput load-balanced ranking with exponential benching and primary degradation failover, plus pure-Rust Metalink v3/v4 parser (`quick-xml`) wired into `Core::add_metalink_bytes`, `import_metalink` Tauri command, and `jenzo-get --metalink`.
+- [x] **Expanded Integrity Checksums (`checksum.rs`, `request.rs`, `jobs.rs`, `commands.rs`):** Added streaming `BLAKE3` (`blake3 = "1.8"`) and `SHA-512` (`sha2::Sha512`) alongside `SHA-256` (marking `SHA-1`/`MD5` legacy), exposed via `Core::compute_file_checksum` and path-scoped `compute_file_checksum` Tauri command.
+- [x] **Storage & Writer Telemetry (`segmented/writer.rs`):** Added lock-free atomic pending-bytes, EWMA write-latency, and budget-pressure telemetry plus adaptive 2× write coalescing for slow/seek-heavy drives.
+- [x] **Optional Network Interface Binding (`netif.rs`, `http/client.rs`, `settings.rs`, `commands.rs`):** Added `list_network_interfaces`, `resolve_local_address`, `DownloadRequest::local_address`, `Connection.bind_interface`, and honest OS-routing limitation docs.
+- [x] **Reproducible Multi-Trial Benchmark Lab (`scripts/bench-lab/`):** Built cross-platform `run-bench.ps1` + `run-bench.sh` (`N >= 5` trials, SHA-256 verified, CSV/JSON/Markdown output with p50/p95/mean/peak RAM); executed 5-trial `release` vs `dist` (Thin-LTO) + `curl` run confirming `+19.2%` p50 unthrottled throughput (`142.2 MiB/s`) and `-25.9%` p95 latency in `[profile.dist]`.
+
 ## Upcoming Phases
-- [ ] **Phase 2 (`v1.8.0`):** Adaptive connection controller, ranked smart mirrors, Metalink v3/v4, BLAKE3/SHA-512, multi-trial Benchmark Lab.
 - [ ] **Phase 3 (`v1.9.0`):** AI Model Center (Ollama + GitHub Releases + local library), `jenzo-cli`, scoped localhost API, Automation Center, safe MCP bridge.
 - [ ] **Phase 4 (`v2.0.0`):** AMOLED theme, Diagnostics Center UI, JTM real telemetry, store-ready extensions, Winget/Scoop/Homebrew/Linux packaging.

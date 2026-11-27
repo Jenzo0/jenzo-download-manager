@@ -13,10 +13,10 @@
 //! bytes that are not durably on disk.
 
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
@@ -28,6 +28,51 @@ use crate::storage;
 
 /// Pending buffers are flushed when no new data arrived for this long.
 const IDLE_FLUSH: Duration = Duration::from_millis(200);
+/// EWMA write-op latency above which the writer enlarges coalescing buffers (HDD/USB seek reduction).
+const SLOW_DISK_LATENCY_US: u64 = 25_000;
+/// EWMA write-op latency above which the disk is considered saturated for adaptive connection control.
+const SATURATED_DISK_LATENCY_US: u64 = 150_000;
+
+/// Live I/O telemetry reported by a download's writer thread.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct WriterMetrics {
+    /// Bytes currently buffered in memory awaiting disk writes.
+    pub pending_bytes: u64,
+    /// Smoothed per-write syscall latency in microseconds.
+    pub write_latency_us: u64,
+    /// Fraction `[0.0, 1.0]` of the engine write-memory budget currently in use.
+    pub budget_pressure: f64,
+    /// `true` when disk write latency or memory budget indicates storage saturation.
+    pub saturated: bool,
+    /// Total bytes written to the OS by this writer.
+    pub total_written_bytes: u64,
+    /// Number of positioned write operations issued.
+    pub write_ops: u64,
+}
+
+#[derive(Default)]
+struct WriterTelemetry {
+    pending_bytes: AtomicU64,
+    write_latency_ewma_us: AtomicU64,
+    total_written_bytes: AtomicU64,
+    write_ops: AtomicU64,
+}
+
+impl WriterTelemetry {
+    fn record_write(&self, bytes: u64, elapsed: Duration) {
+        let us = elapsed.as_micros().min(u64::MAX as u128) as u64;
+        let prev = self.write_latency_ewma_us.load(Ordering::Relaxed);
+        let next = if prev == 0 {
+            us
+        } else {
+            // EWMA with alpha = 0.25 in integer arithmetic (no locks).
+            (prev * 3 + us) / 4
+        };
+        self.write_latency_ewma_us.store(next, Ordering::Relaxed);
+        self.total_written_bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.write_ops.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 enum Msg {
     Chunk {
@@ -63,6 +108,7 @@ pub(crate) struct Writer {
     budget_total: usize,
     failed: Arc<AtomicBool>,
     error: Arc<Mutex<Option<EngineError>>>,
+    telemetry: Arc<WriterTelemetry>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -78,8 +124,14 @@ impl Writer {
         let (tx, rx) = mpsc::channel::<Msg>();
         let failed = Arc::new(AtomicBool::new(false));
         let error = Arc::new(Mutex::new(None));
+        let telemetry = Arc::new(WriterTelemetry::default());
         let thread = {
-            let (failed, error, budget) = (failed.clone(), error.clone(), budget.clone());
+            let (failed, error, budget, telemetry) = (
+                failed.clone(),
+                error.clone(),
+                budget.clone(),
+                telemetry.clone(),
+            );
             std::thread::Builder::new()
                 .name("jenzo-writer".into())
                 .spawn(move || {
@@ -92,6 +144,7 @@ impl Writer {
                         pending: Vec::new(),
                         failed,
                         error,
+                        telemetry,
                     }
                     .run(rx)
                 })?
@@ -102,8 +155,30 @@ impl Writer {
             budget_total,
             failed,
             error,
+            telemetry,
             thread: Mutex::new(Some(thread)),
         }))
+    }
+
+    /// Snapshot of current storage/buffer pressure and write latency telemetry.
+    pub(crate) fn metrics(&self) -> WriterMetrics {
+        let pending_bytes = self.telemetry.pending_bytes.load(Ordering::Relaxed);
+        let write_latency_us = self.telemetry.write_latency_ewma_us.load(Ordering::Relaxed);
+        let avail = self.budget.available_permits().min(self.budget_total);
+        let pressure = if self.budget_total == 0 {
+            0.0
+        } else {
+            1.0 - (avail as f64 / self.budget_total as f64)
+        };
+        let saturated = pressure >= 0.75 || write_latency_us >= SATURATED_DISK_LATENCY_US;
+        WriterMetrics {
+            pending_bytes,
+            write_latency_us,
+            budget_pressure: pressure,
+            saturated,
+            total_written_bytes: self.telemetry.total_written_bytes.load(Ordering::Relaxed),
+            write_ops: self.telemetry.write_ops.load(Ordering::Relaxed),
+        }
     }
 
     /// The first write error, if any.
@@ -145,18 +220,26 @@ impl Writer {
         if let Some(e) = self.error() {
             return Err(e);
         }
-        self.sender()?
-            .send(Msg::Chunk {
-                worker,
-                seg,
-                offset,
-                data,
-                permit,
-            })
-            .map_err(|_| {
-                self.error()
-                    .unwrap_or_else(|| EngineError::internal("writer thread stopped"))
-            })
+        let len = data.len() as u64;
+        self.telemetry
+            .pending_bytes
+            .fetch_add(len, Ordering::Relaxed);
+        let res = self.sender()?.send(Msg::Chunk {
+            worker,
+            seg,
+            offset,
+            data,
+            permit,
+        });
+        if res.is_err() {
+            self.telemetry
+                .pending_bytes
+                .fetch_sub(len, Ordering::Relaxed);
+            return Err(self
+                .error()
+                .unwrap_or_else(|| EngineError::internal("writer thread stopped")));
+        }
+        Ok(())
     }
 
     /// Writes all buffered data (and `fsync`s with `sync`); returns the durable segment states
@@ -234,9 +317,33 @@ struct WriterThread {
     pending: Vec<Pending>,
     failed: Arc<AtomicBool>,
     error: Arc<Mutex<Option<EngineError>>>,
+    telemetry: Arc<WriterTelemetry>,
 }
 
 impl WriterThread {
+    fn effective_buffer(&self) -> usize {
+        let latency = self.telemetry.write_latency_ewma_us.load(Ordering::Relaxed);
+        if latency >= SLOW_DISK_LATENCY_US {
+            // Slow / seek-heavy disk (HDD or USB): coalesce larger contiguous chunks to reduce
+            // seek amplification while remaining bounded by the shared memory budget.
+            self.write_buffer
+                .saturating_mul(2)
+                .min((self.budget_total / 8).max(self.write_buffer))
+        } else {
+            self.write_buffer
+        }
+    }
+
+    fn clear_pending(&mut self) {
+        let dropped: u64 = self.pending.iter().map(|p| p.data.len() as u64).sum();
+        self.pending.clear();
+        if dropped > 0 {
+            self.telemetry
+                .pending_bytes
+                .fetch_sub(dropped, Ordering::Relaxed);
+        }
+    }
+
     fn run(mut self, rx: mpsc::Receiver<Msg>) {
         loop {
             let msg = if self.pending.is_empty() {
@@ -253,6 +360,9 @@ impl WriterThread {
                     permit,
                 }) => {
                     if self.failed.load(Ordering::Acquire) {
+                        self.telemetry
+                            .pending_bytes
+                            .fetch_sub(data.len() as u64, Ordering::Relaxed);
                         continue;
                     }
                     self.add(worker, seg, offset, data, permit);
@@ -284,7 +394,7 @@ impl WriterThread {
                 Ok(Msg::Discard { reply }) => {
                     // The buffers' budget permits are returned as they drop; the file closes when
                     // the thread ends.
-                    self.pending.clear();
+                    self.clear_pending();
                     let _ = reply.send(());
                     return;
                 }
@@ -328,6 +438,7 @@ impl WriterThread {
         data: Bytes,
         permit: OwnedSemaphorePermit,
     ) {
+        let target_buf = self.effective_buffer();
         if let Some(i) = self.pending.iter().position(|p| p.worker == worker) {
             let p = &mut self.pending[i];
             if p.seg == seg && p.offset + p.data.len() as u64 == offset {
@@ -336,7 +447,7 @@ impl WriterThread {
                     Some(held) => held.merge(permit),
                     None => p.permit = Some(permit),
                 }
-                if p.data.len() >= self.write_buffer {
+                if p.data.len() >= target_buf {
                     let p = self.pending.swap_remove(i);
                     self.write(p);
                 }
@@ -346,7 +457,7 @@ impl WriterThread {
             let p = self.pending.swap_remove(i);
             self.write(p);
         }
-        let mut buf = BytesMut::with_capacity(self.write_buffer.max(data.len()));
+        let mut buf = BytesMut::with_capacity(target_buf.max(data.len()));
         buf.extend_from_slice(&data);
         self.pending.push(Pending {
             worker,
@@ -364,14 +475,24 @@ impl WriterThread {
     }
 
     fn write(&mut self, p: Pending) {
+        let len = p.data.len() as u64;
+        if len > 0 {
+            self.telemetry
+                .pending_bytes
+                .fetch_sub(len, Ordering::Relaxed);
+        }
         if self.failed.load(Ordering::Acquire) || p.data.is_empty() {
             return;
         }
+        let started = Instant::now();
         match storage::write_all_at(&self.file, &p.data, p.offset) {
-            Ok(()) => self.table.on_flushed(p.seg, p.offset, p.data.len() as u64),
+            Ok(()) => {
+                self.telemetry.record_write(len, started.elapsed());
+                self.table.on_flushed(p.seg, p.offset, len);
+            }
             Err(e) => {
                 self.fail(&e);
-                self.pending.clear();
+                self.clear_pending();
             }
         }
         // `p.permit` is dropped here, returning the budget.
@@ -410,6 +531,11 @@ mod tests {
         let states = w.flush(true).await.unwrap();
         assert_eq!(states[0].pos, total);
         assert_eq!(budget.available_permits(), 8 << 20, "budget fully returned");
+        let metrics = w.metrics();
+        assert_eq!(metrics.pending_bytes, 0);
+        assert_eq!(metrics.total_written_bytes, total);
+        assert!(metrics.write_ops >= 1);
+        assert!(!metrics.saturated);
         w.close().await.unwrap();
         assert!(
             w.submit(

@@ -284,6 +284,11 @@ pub struct Connection {
     pub http_version: HttpVersion,
     /// Upper bound of simultaneous connections to one host across all downloads (0 = unlimited).
     pub max_connections_per_host: u32,
+    /// Enable deterministic throughput-gradient and storage-aware adaptive connection control.
+    pub adaptive_connections: bool,
+    /// Optional local IP address or OS interface name (e.g. "Ethernet", "Wi-Fi", "192.168.1.50").
+    /// Empty = OS default routing.
+    pub bind_interface: String,
 }
 
 impl Default for Connection {
@@ -294,6 +299,8 @@ impl Default for Connection {
             read_timeout_secs: 30,
             http_version: HttpVersion::Http1,
             max_connections_per_host: 0,
+            adaptive_connections: true,
+            bind_interface: String::new(),
         }
     }
 }

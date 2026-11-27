@@ -1010,10 +1010,72 @@ pub async fn data_dir(app: AppHandle) -> CmdResult<PathBuf> {
 }
 
 #[tauri::command]
-pub async fn compute_file_sha256(path: PathBuf) -> CmdResult<String> {
+pub async fn compute_file_sha256(
+    core: State<'_, Core>,
+    app: AppHandle,
+    path: PathBuf,
+) -> CmdResult<String> {
+    if !path_within_allowed(&core, &app, &path) {
+        return Err("Refusing to hash a file outside Jenzo's managed folders".into());
+    }
     tokio::task::spawn_blocking(move || Core::compute_file_sha256(&path))
         .await
         .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn compute_file_checksum(
+    core: State<'_, Core>,
+    app: AppHandle,
+    path: PathBuf,
+    algo: String,
+) -> CmdResult<String> {
+    if !path_within_allowed(&core, &app, &path) {
+        return Err("Refusing to hash a file outside Jenzo's managed folders".into());
+    }
+    let parsed = jenzo_core::ChecksumAlgo::parse(&algo)
+        .ok_or_else(|| format!("Unsupported checksum algorithm: {algo}"))?;
+    tokio::task::spawn_blocking(move || Core::compute_file_checksum(&path, parsed))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn list_network_interfaces() -> CmdResult<Vec<jenzo_core::NetworkInterfaceInfo>> {
+    tokio::task::spawn_blocking(Core::list_network_interfaces)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn import_metalink(
+    core: State<'_, Core>,
+    path: PathBuf,
+    save_dir: Option<PathBuf>,
+    start: Option<bool>,
+) -> CmdResult<Vec<DownloadItem>> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if !matches!(ext.as_deref(), Some("meta4" | "metalink" | "xml")) {
+        return Err("Only .meta4, .metalink, or .xml Metalink files are supported".into());
+    }
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("Selected path is not a regular file".into());
+        }
+        if meta.len() > jenzo_core::MAX_METALINK_BYTES as u64 {
+            return Err("Metalink file is too large (max 2 MiB)".into());
+        }
+        std::fs::read(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(err)??;
+    core.add_metalink_bytes(&bytes, save_dir, start.unwrap_or(true))
         .map_err(err)
 }
 

@@ -2,6 +2,7 @@
 //! requests, response validation, auth handshakes, mirror/redirect fallback.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use bytes::Bytes;
 use reqwest::StatusCode;
@@ -25,23 +26,65 @@ use crate::segmented::{ChunkStream, FailKind, FetchError, FetcherFactory, RangeF
 pub(crate) struct HttpStream {
     resp: reqwest::Response,
     end: Option<u64>,
+    telemetry: Option<(Arc<HttpCtx>, SourceRef, Instant, u64)>,
+    capture_first_byte: bool,
 }
 
 impl HttpStream {
     pub(crate) fn new(resp: reqwest::Response, end: Option<u64>) -> Self {
-        Self { resp, end }
+        Self {
+            resp,
+            end,
+            telemetry: None,
+            capture_first_byte: false,
+        }
+    }
+
+    fn tracked(
+        resp: reqwest::Response,
+        end: Option<u64>,
+        ctx: Arc<HttpCtx>,
+        src: SourceRef,
+        capture_first_byte: bool,
+    ) -> Self {
+        ctx.sources.acquire_stream(src);
+        Self {
+            resp,
+            end,
+            telemetry: Some((ctx, src, Instant::now(), 0)),
+            capture_first_byte,
+        }
+    }
+}
+
+impl Drop for HttpStream {
+    fn drop(&mut self) {
+        if let Some((ctx, src, started, bytes)) = self.telemetry.take() {
+            ctx.sources.release_stream(src, bytes, started.elapsed());
+        }
     }
 }
 
 impl ChunkStream for HttpStream {
     async fn next_chunk(&mut self) -> Result<Option<Bytes>, FetchError> {
-        self.resp.chunk().await.map_err(|e| {
+        let chunk = self.resp.chunk().await.map_err(|e| {
             if e.is_timeout() {
                 FetchError::transient(EngineError::Timeout)
             } else {
                 FetchError::transient(EngineError::network(error_chain(&e)))
             }
-        })
+        })?;
+        if let Some(ref c) = chunk
+            && !c.is_empty()
+            && let Some((ref ctx, _, _, ref mut bytes)) = self.telemetry
+        {
+            if self.capture_first_byte {
+                ctx.sources.set_primary_first_byte(c[0]);
+                self.capture_first_byte = false;
+            }
+            *bytes = bytes.saturating_add(c.len() as u64);
+        }
+        Ok(chunk)
     }
 
     fn range_end(&self) -> Option<u64> {
@@ -343,7 +386,11 @@ impl HttpFetcher {
         let mut use_ranges = use_ranges;
         loop {
             let range = use_ranges.then_some((0, Some(first_chunk)));
+            let t0 = Instant::now();
             let resp = self.send(&url, range, None).await?;
+            self.ctx
+                .sources
+                .record_latency(SourceRef::Primary, t0.elapsed());
             self.ctx
                 .sources
                 .on_redirected(SourceRef::Primary, resp.url());
@@ -371,10 +418,13 @@ impl HttpFetcher {
                             return Ok(Probe {
                                 info,
                                 mode,
-                                stream: Some(HttpStream {
+                                stream: Some(HttpStream::tracked(
                                     resp,
-                                    end: Some(b + 1),
-                                }),
+                                    Some(b + 1),
+                                    self.ctx.clone(),
+                                    SourceRef::Primary,
+                                    true,
+                                )),
                             });
                         }
                         // Unknown total or odd range: fall back to a plain request.
@@ -400,7 +450,13 @@ impl HttpFetcher {
                     return Ok(Probe {
                         info,
                         mode,
-                        stream: Some(HttpStream { resp, end: size }),
+                        stream: Some(HttpStream::tracked(
+                            resp,
+                            size,
+                            self.ctx.clone(),
+                            SourceRef::Primary,
+                            true,
+                        )),
                     });
                 }
                 416 if use_ranges => {
@@ -456,6 +512,7 @@ impl HttpFetcher {
             let (src, url, via_final) = self.ctx.sources.pick(self.worker);
             let v = self.ctx.validators();
             let range = if v.ranged { Some((from, to)) } else { None };
+            let t0 = Instant::now();
             let resp = match self.send(&url, range, if_range).await {
                 Ok(r) => r,
                 Err(e)
@@ -467,8 +524,14 @@ impl HttpFetcher {
                     switches += 1;
                     continue;
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    if src == SourceRef::Primary && e.kind != FailKind::Fatal {
+                        self.ctx.sources.bench(SourceRef::Primary);
+                    }
+                    return Err(e);
+                }
             };
+            self.ctx.sources.record_latency(src, t0.elapsed());
             self.ctx.sources.on_redirected(src, resp.url());
             let status = resp.status().as_u16();
             if is_browser_check(resp.headers()) {
@@ -502,10 +565,13 @@ impl HttpFetcher {
                         return Err(FetchError::fatal(EngineError::ValidatorMismatch));
                     }
                     self.ctx.mark_probed();
-                    return Ok(HttpStream {
+                    return Ok(HttpStream::tracked(
                         resp,
-                        end: v.total.or(size),
-                    });
+                        v.total.or(size),
+                        self.ctx.clone(),
+                        src,
+                        from == 0 && src == SourceRef::Primary,
+                    ));
                 }
                 200 => {
                     if if_range.is_some() {
@@ -606,10 +672,13 @@ impl HttpFetcher {
             }
         }
         self.ctx.mark_probed();
-        Ok(HttpStream {
+        Ok(HttpStream::tracked(
             resp,
-            end: Some(b + 1),
-        })
+            Some(b + 1),
+            self.ctx.clone(),
+            src,
+            from == 0 && src == SourceRef::Primary,
+        ))
     }
 }
 

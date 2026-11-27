@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.7.0"
+version = "1.8.0"
 edition = "2024"
 license = "MIT"
 authors = ["Jenzo"]
@@ -39,6 +39,7 @@ tempfile = "3"
 sha2 = "0.11"
 sha1 = "0.11"
 md-5 = "0.11"
+blake3 = "1.8"
 jenzo-engine = { path = "crates/jenzo-engine" }
 jenzo-core = { path = "crates/jenzo-core" }
 jenzo-video = { path = "crates/jenzo-video" }

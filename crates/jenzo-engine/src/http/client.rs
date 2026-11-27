@@ -1,5 +1,6 @@
 //! reqwest client construction (one client per worker, shared rustls configuration).
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,6 +37,8 @@ pub(crate) struct ClientSpec {
     pub tls: rustls::ClientConfig,
     /// Idle connections kept per host (1 for a segment worker's dedicated client).
     pub pool_max_idle: usize,
+    /// Optional local IP address to bind outgoing sockets to.
+    pub local_address: Option<IpAddr>,
 }
 
 fn proxy_url(
@@ -97,6 +100,9 @@ pub(crate) fn build_client(spec: &ClientSpec) -> Result<reqwest::Client, EngineE
         }))
         .referer(false)
         .user_agent(spec.user_agent.clone());
+    if let Some(ip) = spec.local_address {
+        b = b.local_address(ip);
+    }
     b = match spec.http {
         HttpPreference::Http1Only => b.http1_only(),
         HttpPreference::Auto => b,
@@ -197,9 +203,22 @@ mod tests {
                     user_agent: "t".into(),
                     tls: tls.clone(),
                     pool_max_idle: 1,
+                    local_address: None,
                 };
                 build_client(&spec).unwrap();
             }
         }
+        // Also confirm explicit loopback local_address binding builds cleanly.
+        let bound_spec = ClientSpec {
+            proxy: ProxyConfig::None,
+            http: HttpPreference::Http1Only,
+            connect_timeout: Duration::from_secs(5),
+            read_timeout: Duration::from_secs(5),
+            user_agent: "t".into(),
+            tls,
+            pool_max_idle: 1,
+            local_address: Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+        };
+        build_client(&bound_spec).unwrap();
     }
 }

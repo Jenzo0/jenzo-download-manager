@@ -1,5 +1,6 @@
 //! Engine-wide configuration.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -50,6 +51,11 @@ pub struct EngineConfig {
     pub host_limit_ttl: Duration,
     /// ffmpeg executable for HLS/DASH remuxing (`None` = `ffmpeg` on `PATH`).
     pub ffmpeg_path: Option<PathBuf>,
+    /// Enable deterministic throughput-gradient and storage-aware adaptive connection control
+    /// (default `true`).
+    pub adaptive_connections: bool,
+    /// Optional default local IP address to bind outgoing HTTP sockets to (`None` = OS default).
+    pub local_address: Option<IpAddr>,
 }
 
 impl Default for EngineConfig {
@@ -72,6 +78,8 @@ impl Default for EngineConfig {
             max_connections_per_host: None,
             host_limit_ttl: Duration::from_secs(24 * 3600),
             ffmpeg_path: None,
+            adaptive_connections: true,
+            local_address: None,
         }
     }
 }

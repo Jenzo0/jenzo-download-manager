@@ -1214,3 +1214,111 @@ async fn cross_origin_redirect_strips_cookies_and_auth() {
         );
     }
 }
+
+/// Phase 2 (ENG-01): BLAKE3 and SHA-512 end-to-end integrity verification (match + mismatch).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn blake3_and_sha512_checksums_verify_end_to_end() {
+    init_tracing();
+    let srv = default_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let size = 4 * MIB;
+    let url = srv.url(&format!("/file/integrity.bin?size={size}&seed=77"));
+
+    // First download to compute reference BLAKE3 and SHA-512 hashes.
+    let first = wait(
+        &engine().start(request(&url, dir.path(), 8), None, vec![]),
+        30,
+    )
+    .await
+    .unwrap();
+    let b3 = jenzo_engine::checksum::hash_file(&first.path, ChecksumAlgo::Blake3).unwrap();
+    let s512 = jenzo_engine::checksum::hash_file(&first.path, ChecksumAlgo::Sha512).unwrap();
+    std::fs::remove_file(&first.path).unwrap();
+
+    // BLAKE3 match succeeds.
+    let mut req_b3 = request(&url, dir.path(), 8);
+    req_b3.checksum = Some(ExpectedChecksum {
+        algo: ChecksumAlgo::Blake3,
+        hex: b3.clone(),
+    });
+    let done_b3 = wait(&engine().start(req_b3, None, vec![]), 30)
+        .await
+        .unwrap();
+    assert_eq!(done_b3.checksum_ok, Some(true));
+    std::fs::remove_file(&done_b3.path).unwrap();
+
+    // SHA-512 match succeeds.
+    let mut req_512 = request(&url, dir.path(), 8);
+    req_512.checksum = Some(ExpectedChecksum {
+        algo: ChecksumAlgo::Sha512,
+        hex: s512,
+    });
+    let done_512 = wait(&engine().start(req_512, None, vec![]), 30)
+        .await
+        .unwrap();
+    assert_eq!(done_512.checksum_ok, Some(true));
+    std::fs::remove_file(&done_512.path).unwrap();
+
+    // Corrupted expected BLAKE3 must fail with ChecksumMismatch.
+    let mut req_bad = request(&url, dir.path(), 4);
+    req_bad.checksum = Some(ExpectedChecksum {
+        algo: ChecksumAlgo::Blake3,
+        hex: "0".repeat(64),
+    });
+    let err = wait(&engine().start(req_bad, None, vec![]), 30)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, EngineError::ChecksumMismatch { .. }),
+        "{err:?}"
+    );
+}
+
+/// Phase 2 (ENG-01): Metalink v4 document parses ranked mirrors + BLAKE3 hash and completes
+/// using both primary and mirror while rejecting wrong-size/wrong-content mirrors, plus verifies
+/// optional loopback `local_address` socket binding.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn metalink_v4_downloads_with_mirrors_checksum_and_local_bind() {
+    init_tracing();
+    let srv = default_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let size = 16 * MIB;
+    let q = format!("size={size}&seed=55&throttle=4M");
+    let primary_url = srv.url(&format!("/file/meta-primary.bin?{q}"));
+    let mirror_url = srv.url(&format!("/file/meta-mirror.bin?{q}"));
+    let bad_mirror_url = srv.url(&format!("/file/meta-bad.bin?size={size}&seed=99"));
+
+    // Compute exact BLAKE3 for seed=55, size=16 MiB.
+    let ref_path = dir.path().join("ref.bin");
+    std::fs::write(&ref_path, expected_bytes(55, 0..size)).unwrap();
+    let expected_b3 = jenzo_engine::checksum::hash_file(&ref_path, ChecksumAlgo::Blake3).unwrap();
+    std::fs::remove_file(&ref_path).unwrap();
+
+    let xml_escape = |s: &str| s.replace('&', "&amp;");
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<metalink xmlns="urn:ietf:params:xml:ns:metalink">
+  <file name="../ignored/payload.bin">
+    <size>{size}</size>
+    <hash type="blake3">{expected_b3}</hash>
+    <url priority="1">{}</url>
+    <url priority="2">{}</url>
+    <url priority="3">{}</url>
+  </file>
+</metalink>"#,
+        xml_escape(&primary_url),
+        xml_escape(&mirror_url),
+        xml_escape(&bad_mirror_url)
+    );
+
+    let doc = jenzo_engine::parse_metalink(xml.as_bytes()).unwrap();
+    let mut req = doc.files[0].to_download_request(dir.path()).unwrap();
+    req.connections = 8;
+    req.max_request_size = Some(512 * 1024);
+    req.local_address = Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+
+    let done = wait(&engine().start(req, None, vec![]), 60).await.unwrap();
+    assert_eq!(done.path.file_name().unwrap(), "payload.bin");
+    assert_eq!(done.checksum_ok, Some(true));
+    assert_eq!(sha256_file(&done.path), expected_sha256(55, size));
+}

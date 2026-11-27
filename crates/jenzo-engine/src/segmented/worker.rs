@@ -285,6 +285,12 @@ impl<F: RangeFetcher> Worker<F> {
             _ => {}
         }
         self.set_connected(false);
+        // Only count consecutive zero-progress failures (timeouts, 5xx, connect errors) as
+        // adaptive backoff signals — mid-stream drops after real byte progress are ordinary
+        // transient disconnects that benefit from keeping connections active.
+        if !self.progressed {
+            ctx.transient_errors.fetch_add(1, Ordering::Relaxed);
+        }
         // After progress, the first retry is immediate (a dropped connection is simply
         // re-opened); only consecutive failures without progress back off.
         let immediate = self.progressed;
@@ -410,6 +416,35 @@ impl<F: RangeFetcher> Worker<F> {
                 self.progressed = true;
                 self.ever_streamed = true;
                 self.early_failures = 0;
+            }
+            // Slow-connection replacement: if this socket is severely lagging behind sibling
+            // connections for > 8s on a substantial remaining segment, drop and reopen so it can
+            // establish a fresh TCP route or select a faster ranked mirror.
+            if !a.race
+                && self.fetcher.bounded()
+                && !any_limited(&ctx.limiters)
+                && started.elapsed() >= Duration::from_secs(8)
+            {
+                let active = ctx.connected.load(Ordering::Relaxed);
+                let job_speed = ctx.job.meta().speed;
+                if active >= 2 && job_speed > 0 {
+                    let avg_per_conn = job_speed / active as u64;
+                    let my_bytes = cursor.saturating_sub(start_cursor);
+                    let my_rate = (my_bytes as f64 / started.elapsed().as_secs_f64()) as u64;
+                    let remaining = ctx.table.end_of(a.seg).saturating_sub(*cursor);
+                    if avg_per_conn >= 256 * 1024
+                        && my_rate < avg_per_conn / 6
+                        && remaining > ctx.min_request
+                    {
+                        tracing::debug!(
+                            worker = self.id,
+                            my_rate,
+                            avg_per_conn,
+                            "replacing persistently slow connection"
+                        );
+                        return Ok(Pump::Reopen);
+                    }
+                }
             }
             if adv.stop {
                 if self.fetcher.bounded() && req_end.is_some_and(|re| *cursor >= re) {

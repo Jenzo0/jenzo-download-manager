@@ -24,7 +24,7 @@
 #![warn(missing_docs)]
 
 mod backoff;
-mod checksum;
+pub mod checksum;
 mod config;
 mod engine;
 mod error;
@@ -35,6 +35,8 @@ mod http;
 mod job;
 mod limiter;
 mod media;
+pub mod metalink;
+pub mod netif;
 mod progress;
 mod request;
 mod resume;
@@ -53,6 +55,8 @@ pub use http::remote::{RemoteFile, RemoteStream};
 pub use job::DownloadHandle;
 pub use limiter::{MAX_ACQUIRE, RateLimiter};
 pub use media::{VariantInfo, list_variants};
+pub use metalink::{MetalinkDocument, MetalinkFile, MetalinkUrl, parse_metalink};
+pub use netif::{NetworkInterfaceInfo, list_network_interfaces, resolve_local_address};
 pub use progress::{
     Completed, DownloadEvent, DownloadState, ProbeInfo, ProgressSnapshot, SegmentStatus,
     SegmentView,

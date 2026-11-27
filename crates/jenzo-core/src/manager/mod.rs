@@ -1299,22 +1299,62 @@ impl Core {
 
     /// Compute SHA-256 hex digest of a file on disk.
     pub fn compute_file_sha256(path: &Path) -> Result<String> {
-        use sha2::{Digest, Sha256};
-        use std::io::Read;
+        Self::compute_file_checksum(path, jenzo_engine::ChecksumAlgo::Sha256)
+    }
+
+    /// Compute a streaming file checksum (`blake3`, `sha512`, `sha256`, or legacy `sha1`/`md5`).
+    pub fn compute_file_checksum(path: &Path, algo: jenzo_engine::ChecksumAlgo) -> Result<String> {
         if !path.is_file() {
             return Err(anyhow!("The file isn’t there any more"));
         }
-        let mut file = std::fs::File::open(path)?;
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
+        jenzo_engine::checksum::hash_file(path, algo).map_err(Into::into)
+    }
+
+    /// List active OS network interfaces available for optional source-IP binding.
+    pub fn list_network_interfaces() -> Vec<jenzo_engine::NetworkInterfaceInfo> {
+        jenzo_engine::list_network_interfaces()
+    }
+
+    /// Parse a Metalink v3/v4 XML document and queue every file entry with its validated mirrors,
+    /// sanitized filename, and strongest cryptographic checksum (`BLAKE3` > `SHA-512` > `SHA-256`).
+    pub fn add_metalink_bytes(
+        &self,
+        xml: &[u8],
+        save_dir: Option<PathBuf>,
+        start_now: bool,
+    ) -> Result<Vec<DownloadItem>> {
+        let doc = jenzo_engine::parse_metalink(xml).map_err(|e| anyhow!("{e}"))?;
+        let new_items: Vec<NewItem> = doc
+            .files
+            .into_iter()
+            .filter_map(|f| {
+                let first = f.urls.first()?.url.to_string();
+                let mirrors: Vec<String> =
+                    f.urls.iter().skip(1).map(|u| u.url.to_string()).collect();
+                let checksum = f
+                    .best_checksum()
+                    .map(|c| format!("{}:{}", c.algo.as_str(), c.hex));
+                Some(NewItem {
+                    url: first,
+                    mirrors,
+                    file_name: (!f.name.is_empty()).then_some(f.name),
+                    save_dir: save_dir.clone(),
+                    size: f.size,
+                    description: f.description.unwrap_or_default(),
+                    checksum,
+                    ..NewItem::default()
+                })
+            })
+            .collect();
+        if new_items.is_empty() {
+            return Err(anyhow!("Metalink contains no downloadable files"));
         }
-        Ok(hex::encode(hasher.finalize()))
+        let mode = if start_now {
+            StartMode::Now
+        } else {
+            StartMode::Later
+        };
+        self.add_items(new_items, mode)
     }
 
     /// Extract a supported archive safely using pure-Rust extractors (no external `tar`
