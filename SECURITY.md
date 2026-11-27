@@ -6,9 +6,7 @@ Security fixes are released as new immutable patch versions (`v1.x.y`). Publishe
 
 | Version | Supported |
 | :--- | :---: |
-| `1.7.x` (Security Hardening) | ✅ Active |
-| `1.6.x` | ⚠️ Upgrade to `1.7.x` |
-| `< 1.6.0` | ❌ Unsupported |
+| `1.0.x` | ✅ Active |
 
 ## Reporting a Vulnerability
 

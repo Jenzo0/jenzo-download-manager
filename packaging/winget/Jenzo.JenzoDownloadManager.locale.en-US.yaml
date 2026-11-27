@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
 PackageIdentifier: Jenzo.JenzoDownloadManager
-PackageVersion: 2.0.0
+PackageVersion: 1.0.0
 PackageLocale: en-US
 Publisher: Jenzo
 PublisherUrl: https://github.com/Jenzo0/jenzo-download-manager
@@ -18,6 +18,6 @@ Tags:
   - ai-models
   - rust
   - tauri
-ReleaseNotesUrl: https://github.com/Jenzo0/jenzo-download-manager/releases/tag/v2.0.0
+ReleaseNotesUrl: https://github.com/Jenzo0/jenzo-download-manager/releases/tag/v1.0.0
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0

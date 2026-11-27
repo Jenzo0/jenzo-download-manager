@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and upload to (e.g. v1.6.1)"
+        description: "Release tag to build and upload to (e.g. v1.0.0)"
         required: true
-        default: "v1.6.1"
+        default: "v1.0.0"
       windows:
         description: "Build Windows (installer, MSI, portable)"
         type: boolean

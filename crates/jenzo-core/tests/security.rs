@@ -1,4 +1,4 @@
-//! End-to-end security regression tests for Jenzo Download Manager (Phase 1 / v1.7.0).
+//! End-to-end security regression tests for Jenzo Download Manager.
 //!
 //! Verifies:
 //! * SEC-01: Zero plaintext credentials (`hugging_face.token`, `proxy.password`, HTTP auth

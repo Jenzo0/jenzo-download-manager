@@ -27,7 +27,7 @@ pub struct Settings {
     pub local_api: crate::api::LocalApiSettings,
     pub shortcuts: BTreeMap<String, String>,
     pub onboarding_done: bool,
-    /// The app version whose "What's new" the user has seen ("" before 1.1.0).
+    /// The app version whose "What's new" the user has seen.
     pub last_seen_version: String,
 }
 

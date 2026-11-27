@@ -39,10 +39,6 @@ const CHANGES: Change[] = [
     title: tk("Smart Routing Rules & Responsive Auto-Fit Table"),
     body: tk("Route downloads automatically to custom folders by domain and file extension in Settings › Categories. The download table now features sequential # numbering, responsive columns that auto-fit your screen, and instant window geometry persistence."),
   },
-];
-
-/** The previous version's changes, shown below the new ones. */
-const PREVIOUS = { version: "1.5.0", changes: [
   {
     icon: "star",
     title: tk("Liquid Glass Opacity & Neon Glow Themes"),
@@ -60,7 +56,7 @@ const PREVIOUS = { version: "1.5.0", changes: [
     body: tk("Convert finished videos, audio, and images or shrink video size in Tools, download specific time ranges or chapters of any video, and preview files inside remote ZIP archives before downloading."),
     action: "tools",
   },
-] satisfies Change[] };
+];
 
 /**
  * "What's new" after an update: the browser extension from the Chrome Web Store first (one
@@ -105,8 +101,6 @@ export function WhatsNewSheet() {
       </section>
 
       <ChangeList changes={CHANGES} />
-      <h3 className="whatsnew__older t-small text-tertiary">{t("New in JDM {version}", { version: PREVIOUS.version })}</h3>
-      <ChangeList changes={PREVIOUS.changes} />
       <p className="whatsnew__star t-small text-secondary">
         <Icon name="star" size={14} className="text-accent" />
         <span>

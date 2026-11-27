@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 PackageIdentifier: Jenzo.JenzoDownloadManager
-PackageVersion: 2.0.0
+PackageVersion: 1.0.0
 Platform:
   - Windows.Desktop
 MinimumOSVersion: 10.0.19041.0
@@ -9,7 +9,7 @@ Scope: user
 UpgradeBehavior: install
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Jenzo0/jenzo-download-manager/releases/download/v2.0.0/Jenzo_2.0.0_x64-setup.exe
+    InstallerUrl: https://github.com/Jenzo0/jenzo-download-manager/releases/download/v1.0.0/Jenzo_1.0.0_x64-setup.exe
     InstallerSha256: REPLACE_WITH_RELEASE_SHA256_ON_PUBLISH
 ManifestType: installer
 ManifestVersion: 1.9.0

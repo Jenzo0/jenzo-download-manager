@@ -1,20 +1,10 @@
-# Jenzo Download Manager (JDM & JTM) — Master Engineering Plan
+# Master Engineering Plan — Jenzo Download Manager (`v1.0.0`)
 
-> **Codename:** JENZO DOWNLOAD SUITE — ULTIMATE ENGINEERING INITIATIVE
-> **Product Identity (Preserved 100%):** `Jenzo Download Manager` (`JDM` & `JTM`) · Developer: `Jenzo` · License: `MIT`
+## Delivery Overview
 
-## Roadmap Overview
-
-| Phase | Target Release | Focus | Status |
+| Pillar | Target Release | Scope | Status |
 | :--- | :---: | :--- | :---: |
-| **Phase 0** | Baseline (`v1.6.1`) | Complete read-only audit, safe dev branch, baseline test suite, living engineering KB | ✅ Complete |
-| **Phase 1** | **`v1.7.0`** | Critical security hardening (SEC-01..SEC-06), FFmpeg 2-pass fix, SQLite resilience (DB-01), CI/release supply-chain gates, honest documentation | ✅ Implemented & Verified |
-| **Phase 2** | `v1.8.0` | Adaptive connection controller, latency/throughput-ranked smart mirrors, Metalink v3/v4, BLAKE3/SHA-512 checksums, reproducible Benchmark Lab, `[profile.dist]` evaluation | ⏳ Planned |
-| **Phase 3** | `v1.9.0` | Expanded AI Model Center (HF + Ollama + GitHub Releases), `jenzo-cli`, versioned scoped localhost API (`127.0.0.1`), Automation Center, safe MCP bridge | ⏳ Planned |
-| **Phase 4** | `v2.0.0` | AMOLED theme, Diagnostics Center UI, JTM real peer/file telemetry, Browser Extension store readiness, Winget/Scoop/Homebrew/Linux packaging | ⏳ Planned |
-
-## Architectural Guardrails (What We Do & Do Not Do)
-- **Preserve brand & identifiers:** `Jenzo Download Manager`, `JDM`, `JTM`, `Jenzo`, `jenzo.exe`, `jenzo-native-host`, `dev.jenzo.manager`, `dev.jenzo.host`, `jenzo@jenzo.dev`, `.jenzopart`, `jenzo.db`, and Chromium ID `gkjhkpplhodplkeeefopddeaggdlcile` never change.
-- **No big-bang UI rewrite:** Preserve the lightweight (~12.5 MB installer, ~20–45 MB idle RAM) Liquid Glass architecture and 11 focused IDM-style windows.
-- **Evidence before claims:** Never publish unverified competitor numbers or describe positioned sparse writes as true zero-copy.
-- **Deferred until post-v1.9:** Multi-NIC bandwidth aggregation, SFTP/WebDAV, LAN/Mobile remote dashboard (`0.0.0.0`), and sandboxed WASM Plugin SDK.
+| **Security & Resilience** | **`v1.0.0`** | OS Credential Vault + Portable DPAPI, cross-origin redirect stripping, pure-Rust safe archive extractor, least-privilege Tauri capabilities, hardened loopback IPC, SQLite v2 integrity/backups, FFmpeg 2-pass fix, CI/supply-chain gates | ✅ Verified |
+| **HyperSpeed Download Engine** | **`v1.0.0`** | Deterministic adaptive connection controller, EWMA latency/throughput-ranked smart mirrors, Metalink v3/v4, BLAKE3/SHA-512/SHA-256 checksums, storage I/O telemetry, optional network interface binding, multi-trial Benchmark Lab | ✅ Verified |
+| **Ecosystem, AI Models, CLI & MCP** | **`v1.0.0`** | AI Model Center (Hugging Face + Ollama Registry + GitHub Releases + local library scan), unified Automation Engine (rules, schedules, RSS/Atom, SSRF-safe webhooks), opt-in scoped localhost API (`/api/v1/*`), standalone `jdm` CLI, safe opt-in `jdm mcp` stdio server | ✅ Verified |
+| **Suite Polish & Distribution** | **`v1.0.0`** | AMOLED theme, zero-secret Diagnostics Center UI, JTM real peer/file telemetry & UPnP/DHT/port controls, 10-language localization (incl. Arabic RTL), Browser Extension domain-cookie privacy controls & store guides, Winget/Scoop/Homebrew/Linux packaging | ✅ Verified |

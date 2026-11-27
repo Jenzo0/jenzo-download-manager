@@ -17,7 +17,7 @@
 - Disk I/O is accurately described as **Direct Positioned Sparse Writes** (`seek_write` / `write_all_at` + `FSCTL_SET_SPARSE` / `fallocate`), never misrepresented as kernel zero-copy (`splice`/`sendfile`).
 - Multi-trial automated Benchmark Lab lives in [`source/scripts/bench-lab/`](../../scripts/bench-lab/README.md) (`run-bench.ps1` for Windows, `run-bench.sh` for Linux/macOS), outputting raw CSV, raw JSON, and statistical Markdown (`min`, `p50`, `mean`, `p95`, `max`, peak RAM, SHA-256 verification rate).
 
-## Recorded Phase 2 (`v1.8.0`) Benchmark Lab Run (`N = 5` Trials, Quick Profile)
+## Recorded Phase 2 (`v1.0.0`) Benchmark Lab Run (`N = 5` Trials, Quick Profile)
 
 - **Timestamp (UTC):** `2026-11-27T00:44:23Z`
 - **Hardware:** Windows 11 Pro (`10.0.26300`), Intel Core i5-3470 @ 3.20 GHz (4 logical CPUs), 14.5 GiB RAM

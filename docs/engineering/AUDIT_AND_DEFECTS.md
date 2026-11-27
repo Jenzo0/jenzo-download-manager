@@ -1,6 +1,6 @@
 # Repository Audit & Defect Register
 
-> Baseline audited commit: `49ed23a` (`v1.6.1`) on branch `feat/jdm-v1.7-security-hardening`.
+> Baseline audited commit: `49ed23a` (`v1.0.0`) on branch `feat/jdm-v1.7-security-hardening`.
 
 | ID | Priority | Affected Files | Root Cause | Fix & Status |
 | :--- | :---: | :--- | :--- | :--- |
@@ -14,6 +14,6 @@
 | **DB-01** | **P1** | `crates/jenzo-core/src/db.rs`, `manager/mod.rs` | `SCHEMA_VERSION = 1`, no startup integrity check, no pre-migration or rotating backups, missing `url` and `(trashed, added_at)` indexes. | **Fixed (v1.7):** Bumped to `SCHEMA_VERSION = 2` with automatic `.bak-v1` pre-migration backup, `PRAGMA quick_check(1)` + corruption quarantine & backup restore, rotating `VACUUM INTO` backups (max 3), and new indexes. Verified in `db::tests`. |
 | **CI-01** | **P1** | `.github/workflows/ci.yml`, `release.yml`, `Cargo.toml`, `deny.toml`, `SECURITY.md`, `crates/jenzo-native-host/Cargo.toml` | Mutable release uploads (`--clobber`), missing `rustfmt`/`cargo-deny`/`npm audit` gates, duplicate `winreg` (`0.55` vs `0.56`), no `[profile.dist]`. | **Fixed (v1.7):** Unified `winreg = "0.56"`, added `[profile.dist]`, added `deny.toml` & `SECURITY.md`, added CI format & supply-chain audit jobs, enforced immutable published release checks in `release.yml`. |
 | **DOC-01** | **P1** | `README.md` | Estimated unverified IDM/Browser benchmark numbers, `"Zero-Copy"` terminology on positioned writes, MSRV listed as `1.85+` instead of `1.88+`. | **Fixed (v1.7):** Aligned `README.md` strictly with verified `docs/benchmarks.md` runs, corrected terminology to `Direct Positioned Sparse Writes`, aligned Rust MSRV to `1.88+`. |
-| **ENG-01** | **P2** | `crates/jenzo-engine/src/segmented/supervisor.rs`, `http/mod.rs`, `checksum.rs` | Static connection ramp-up, round-robin mirror selection, no BLAKE3/SHA-512 or Metalink. | Scheduled for **Phase 2 (`v1.8.0`)**. |
-| **TOR-01** | **P2** | `crates/jenzo-torrent/src/lib.rs` | Limited per-file/peer telemetry and UPnP/port controls. | Scheduled for **Phase 4 (`v2.0.0`)**. |
-| **ECO-01** | **P2** | Workspace | Missing `jenzo-cli`, scoped Local API, Automation Center, AMOLED theme. | Scheduled for **Phases 3–4 (`v1.9.0`–`v2.0.0`)**. |
+| **ENG-01** | **P2** | `crates/jenzo-engine/src/segmented/supervisor.rs`, `http/mod.rs`, `checksum.rs` | Static connection ramp-up, round-robin mirror selection, no BLAKE3/SHA-512 or Metalink. | Scheduled for **Phase 2 (`v1.0.0`)**. |
+| **TOR-01** | **P2** | `crates/jenzo-torrent/src/lib.rs` | Limited per-file/peer telemetry and UPnP/port controls. | Scheduled for **Phase 4 (`v1.0.0`)**. |
+| **ECO-01** | **P2** | Workspace | Missing `jenzo-cli`, scoped Local API, Automation Center, AMOLED theme. | Scheduled for **Phases 3–4 (`v1.0.0`–`v1.0.0`)**. |

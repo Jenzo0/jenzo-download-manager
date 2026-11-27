@@ -410,7 +410,7 @@ export interface Settings {
   };
   shortcuts: Record<string, string>;
   onboardingDone: boolean;
-  /** The app version whose "What's new" was shown ("" before 1.1.0). */
+  /** The app version whose "What's new" was shown. */
   lastSeenVersion: string;
 }
 

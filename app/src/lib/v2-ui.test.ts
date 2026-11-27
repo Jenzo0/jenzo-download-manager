@@ -130,11 +130,11 @@ function baseSettings(theme: Settings["appearance"]["theme"]): Settings {
     huggingFace: { endpoint: "", token: "", folder: "" },
     shortcuts: {},
     onboardingDone: true,
-    lastSeenVersion: "2.0.0",
+    lastSeenVersion: "1.0.0",
   };
 }
 
-describe("v2.0 AMOLED theme, RTL Arabic, and contrast tokens", () => {
+describe("AMOLED theme, RTL Arabic, and contrast tokens", () => {
   const g = globalThis as unknown as { document?: unknown; window?: unknown };
   const origDoc = g.document;
   const origWin = g.window;

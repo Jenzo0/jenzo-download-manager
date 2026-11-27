@@ -1,7 +1,7 @@
 cask "jenzo-download-manager" do
   arch arm: "aarch64", intel: "x64"
 
-  version "2.0.0"
+  version "1.0.0"
   sha256 arm:   "REPLACE_WITH_MACOS_ARM64_SHA256_ON_PUBLISH",
          intel: "REPLACE_WITH_MACOS_X64_SHA256_ON_PUBLISH"
 

@@ -2,22 +2,22 @@
   <img src="assets/brand/png/app-icon-256.png" width="128" alt="Jenzo Download Manager (JDM)">
 </p>
 
-<h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.6.1</h1>
+<h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.0.0</h1>
 
 <p align="center">
-  <b>One Unified Engine for Ultra-Fast 32-Connection Direct Downloads, 8K Video Grabbing, AI Models & High-Speed BitTorrent.</b><br>
+  <b>One Unified Engine for Ultra-Fast 32-Connection Direct Downloads, 8K Video Grabbing, AI Models, CLI/MCP & High-Speed BitTorrent.</b><br>
   Built natively in <b>Rust + Tauri v2 + React 19</b> — Zero Bloat · Zero Ads · Zero Telemetry · Instant Startup.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.6.1" src="https://img.shields.io/badge/release-v1.6.1-7c78ff?style=for-the-badge&logo=github"></a>
+  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.0.0" src="https://img.shields.io/badge/release-v1.0.0-7c78ff?style=for-the-badge&logo=github"></a>
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-00e5ff?style=for-the-badge&logo=windows"></a>
   <a href="Cargo.toml"><img alt="Built with Rust & Tauri" src="https://img.shields.io/badge/engine-Rust%20%2B%20Tauri%20v2-ff6b4a?style=for-the-badge&logo=rust"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-10b981?style=for-the-badge"></a>
 </p>
 
 <p align="center">
-  <a href="#-download--installation-v161"><b>⬇ Download v1.6.1</b></a> ·
+  <a href="#-download--installation-v100"><b>⬇ Download v1.0.0</b></a> ·
   <a href="#-dual-engine-workspace-jdm--jtm"><b>⚡ JDM & JTM Workspace</b></a> ·
   <a href="#-complete-feature-tour--visual-gallery"><b>📸 Feature Tour & Screenshots</b></a> ·
   <a href="#-speed--performance-benchmarks-jdm-vs-competitors"><b>📊 Speed Benchmarks vs IDM / qBittorrent / aria2c</b></a> ·
@@ -242,31 +242,32 @@ flowchart LR
 
 ---
 
-## ✨ What's New in `v1.6.1`
+## ✨ Highlights in `v1.0.0`
 
-- **🔧 System Tray Stability Fix:** Resolved a main-thread deadlock when restoring JDM from the system tray after sitting idle for >60s (when WebView2 memory is freed), added double-click tray support, and moved tray-menu window creation off the Win32 menu callback thread.
-- **🪟 Zero Clipping on Every Display:** Fixed right-edge toolbar/caption clipping, added proportional auto-fit table columns for `1366 × 768` screens, and added native monitor `work_area()` clamping for all windows.
-- **🛡️ Archive & Verification Polish:** Improved the 5-button Download Complete row (`Open`, `Open with...`, `Extract here`, `Open folder`, `Close`), refreshed the localized **What's New** dialog across all 10 languages, and unified the official JDM icon across app, web, and extensions.
+- **⚡ Adaptive Engine & Smart Mirrors:** Deterministic adaptive connection scaling, EWMA latency/throughput-ranked mirrors, pure-Rust Metalink v3/v4 import, optional network interface binding, and streaming **BLAKE3 / SHA-512 / SHA-256** verification.
+- **🧲 JTM BitTorrent Engine:** Live swarm telemetry (`live`/`seen`/`connecting`/`TCP`/`uTP`), per-file progress bars and selective downloads, one-click Tracker Booster, configurable listen port, UPnP port forwarding, and DHT controls.
+- **🤖 AI Model Center, Automation, CLI & Safe MCP:** Native Hugging Face, Ollama Registry, and GitHub Releases model downloads, multi-condition routing rules, RSS/Atom auto-downloads, SSRF-hardened webhooks, opt-in localhost REST/SSE/OpenAPI 3.1 API, standalone **`jdm`** CLI, and safe **`jdm mcp`** stdio server.
+- **🔒 Security-by-Design & True AMOLED UI:** OS Credential Vault + Portable DPAPI encryption, pure-Rust safe archive extraction, in-app zero-secret **Diagnostics Center**, Liquid Glass / Dark / Light / **AMOLED** themes, 10 languages (including Arabic RTL), and MV3 extensions with domain-level cookie privacy policies.
 
-See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
+See [CHANGELOG.md](CHANGELOG.md) for the complete feature list.
 
 ---
 
-## ⬇ Download & Installation (`v1.6.1`)
+## ⬇ Download & Installation (`v1.0.0`)
 
 Every package is published on the **[GitHub Releases page](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)** — this repository contains **source code only**.
 Windows, Linux and macOS packages are built automatically by [GitHub Actions](.github/workflows/release.yml) from this exact source.
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
-| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.6.1_x64-setup.exe` | **Recommended (~12.5 MB).** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
-| 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.6.1_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
-| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.6.1-windows-x64-portable.zip` | **No install (~17.0 MB)** — unzip and run `jenzo.exe`. Settings stay in `./data`. |
-| 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.6.1_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
-| 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.6.1_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
-| 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.6.1-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
-| 🍎 **macOS 11+ Apple Silicon (M1–M4)** | `Jenzo.Download.Manager_1.6.1_aarch64.dmg` | Drag to *Applications*. The browser extension is inside the DMG. |
-| 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.6.1_x64.dmg` | Same as above, for Intel Macs. |
+| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.0.0_x64-setup.exe` | **Recommended.** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
+| 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.0.0_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
+| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.0.0-windows-x64-portable.zip` | **No install** — unzip and run `jenzo.exe` (includes `jdm.exe` CLI & extensions; settings stay in `./data`). |
+| 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.0.0_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
+| 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.0.0_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
+| 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.0.0-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
+| 🍎 **macOS 11+ Apple Silicon (M1–M4)** | `Jenzo.Download.Manager_1.0.0_aarch64.dmg` | Drag to *Applications*. The browser extension is inside the DMG. |
+| 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.0.0_x64.dmg` | Same as above, for Intel Macs. |
 | 🌐 **Chromium extension** | `jenzo-chromium.zip` | Chrome, Edge, Brave, Opera, Vivaldi, Chromium (Manifest V3). |
 | 🦊 **Firefox extension** | `jenzo-firefox.zip` | Firefox & Zen Browser. |
 

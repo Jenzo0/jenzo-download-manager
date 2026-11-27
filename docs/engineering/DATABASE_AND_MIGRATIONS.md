@@ -8,8 +8,8 @@
 - Startup integrity gate: `PRAGMA quick_check(1)`
 
 ## Schema Version History
-- **Version 1 (`v1.0`–`v1.6.1`):** Tables `meta`, `settings`, `categories`, `queues`, `downloads`, `grabber_projects`; indexes `downloads_status`, `downloads_queue`.
-- **Version 2 (`v1.7.0`):**
+- **Version 1 (`v1.0`–`v1.0.0`):** Tables `meta`, `settings`, `categories`, `queues`, `downloads`, `grabber_projects`; indexes `downloads_status`, `downloads_queue`.
+- **Version 2 (`v1.0.0`):**
   - Pre-migration automatic online backup (`VACUUM INTO <path>.bak-v1`) with owner-only ACL.
   - Added `downloads_url ON downloads(url)` for fast duplicate URL lookups.
   - Added `downloads_trashed_added ON downloads(trashed, added_at DESC)` for fast active/trash list queries.
