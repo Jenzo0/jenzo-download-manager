@@ -1,8 +1,7 @@
 cask "jenzo-download-manager" do
-  arch arm: "aarch64", intel: "x64"
+  arch arm:   "479ca3fc6dcbed8e2331ff3bc31f793166504c46bb337821a208214526fb011b", intel: "1fd5e573490e912f4c5c638f21604c16b2ed83df7674d9966b02a7ef8fc08fa1"
 
   version "1.0.1"
-  # TODO(release): populate with scripts/update-packaging.mjs after publishing the tag
   sha256 arm:   "REPLACE_WITH_MACOS_ARM64_SHA256_ON_PUBLISH",
          intel: "REPLACE_WITH_MACOS_X64_SHA256_ON_PUBLISH"
 

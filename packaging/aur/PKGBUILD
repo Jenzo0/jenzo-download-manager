@@ -15,8 +15,7 @@ provides=('jenzo-download-manager')
 conflicts=('jenzo-download-manager')
 options=('!strip')
 source=("Jenzo.Download.Manager_${pkgver}_amd64.deb::https://github.com/Jenzo0/jenzo-download-manager/releases/download/v${pkgver}/Jenzo.Download.Manager_${pkgver}_amd64.deb")
-# TODO(release): populate with scripts/update-packaging.mjs after publishing the tag
-sha256sums=('REPLACE_WITH_LINUX_DEB_SHA256_ON_PUBLISH')
+sha256sums=('eaa91f772b98b0db291cd2c006f8fe9a016652d72731bb38af979e5563d149a8')
 
 package() {
   bsdtar -xf "${srcdir}/data.tar.gz" -C "${pkgdir}"

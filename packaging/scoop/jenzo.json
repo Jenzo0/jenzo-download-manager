@@ -6,15 +6,24 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/Jenzo0/jenzo-download-manager/releases/download/v1.0.1/Jenzo-1.0.1-windows-x64-portable.zip",
-      "hash": "REPLACE_WITH_RELEASE_SHA256_ON_PUBLISH"
+      "hash": "994790971bdc9852741b8af4742f7aafb47f90abd08db67ae279b9e5865ddd04"
     }
   },
   "bin": [
-    ["jenzo.exe", "jenzo"],
-    ["jdm.exe", "jdm"]
+    [
+      "jenzo.exe",
+      "jenzo"
+    ],
+    [
+      "jdm.exe",
+      "jdm"
+    ]
   ],
   "shortcuts": [
-    ["jenzo.exe", "Jenzo Download Manager"]
+    [
+      "jenzo.exe",
+      "Jenzo Download Manager"
+    ]
   ],
   "persist": [
     "data",
