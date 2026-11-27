@@ -231,9 +231,9 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [plan, build]
-    # Publish whatever built successfully, even if one platform failed.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: [plan, verify, build]
+    # Publish whatever built successfully once verification passed.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

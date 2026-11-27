@@ -27,7 +27,7 @@ uuid = { workspace = true }
 regex = { workspace = true }
 sha2 = { workspace = true }
 blake3 = { workspace = true }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 dirs = "7"
 scraper = "0.27"

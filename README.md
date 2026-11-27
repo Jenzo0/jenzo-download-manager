@@ -333,7 +333,7 @@ shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 ## 🛠 Build from Source
 
 ### Prerequisites
-- **Rust** stable toolchain (`1.88+`, Edition 2024) and **Node.js** `20+` (CI uses Node `24`) with `npm`
+- **Rust** stable toolchain (`1.89+`, Edition 2024) and **Node.js** `20+` (CI uses Node `24`) with `npm`
 - **Windows:** Visual Studio C++ Build Tools (MSVC) + WebView2 Runtime
 - **Linux:** `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev`
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`)

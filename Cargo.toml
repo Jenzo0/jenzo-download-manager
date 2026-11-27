@@ -16,7 +16,7 @@ version = "1.0.1"
 edition = "2024"
 license = "MIT"
 authors = ["Jenzo"]
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
 tokio = { version = "1.53", features = ["full"] }
