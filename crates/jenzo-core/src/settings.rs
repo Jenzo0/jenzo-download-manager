@@ -23,6 +23,8 @@ pub struct Settings {
     pub antivirus: Antivirus,
     pub video: Video,
     pub hugging_face: HuggingFace,
+    pub automation: crate::automation::AutomationSettings,
+    pub local_api: crate::api::LocalApiSettings,
     pub shortcuts: BTreeMap<String, String>,
     pub onboarding_done: bool,
     /// The app version whose "What's new" the user has seen ("" before 1.1.0).
@@ -618,6 +620,24 @@ impl Settings {
         }
         if self.proxy.password == crate::secrets::REDACTED_SECRET {
             self.proxy.password.clear();
+        }
+        // Never silently activate a local HTTP server, private webhooks, or untrusted tokens
+        // from an imported settings JSON file.
+        if self.local_api.enabled || !self.local_api.tokens.is_empty() {
+            self.local_api.enabled = false;
+            self.local_api.tokens.clear();
+            stripped.push("localApi");
+        }
+        if self.automation.allow_private_webhooks || !self.automation.default_webhook_url.is_empty()
+        {
+            self.automation.allow_private_webhooks = false;
+            self.automation.default_webhook_url.clear();
+            stripped.push("automation.webhooks");
+        }
+        for r in &mut self.automation.rules {
+            if r.webhook_url.take().is_some() {
+                stripped.push("automation.ruleWebhook");
+            }
         }
         stripped
     }

@@ -4,6 +4,24 @@ All notable changes, features, visual refinements, and bug fixes for **Jenzo Dow
 
 ---
 
+## [1.9.0] — 2026-11-27
+
+### 🤖 AI Model Center 2.0, `jdm` CLI, Scoped Local API, Automation & Safe MCP Bridge
+1. **AI Model Center 2.0 (`jenzo-core/src/models.rs`, `commands.rs`):**
+   - Extended Hugging Face support to **Ollama Registry** (OCI v2 manifest & verified SHA-256 layer blobs) and **GitHub Releases** (`.gguf`, `.safetensors`, `.onnx` asset discovery & quantization detection).
+   - Added read-only **Local Model Library Scanner** (bounded depth/entry count, symlink-safe, `BLAKE3` duplicate detection), numeric RAM/VRAM fit estimation, and disk-space preflight with 5% safety margin.
+2. **Unified Automation Engine (`jenzo-core/src/automation.rs`, `manager/`):**
+   - Added multi-condition `AutomationRule` evaluation (domain, extension, safe size-capped filename regex, min/max size) for routing, categorization, queueing, and per-rule overrides.
+   - Added overnight-capable `BandwidthSchedule` windows, pure-Rust **RSS 2.0 / Atom** feed polling with GUID deduplication (`quick-xml`), SSRF-hardened post-download **Webhooks** (HTTPS enforcement, private/loopback/cloud-metadata IP & DNS-rebinding block), and a bounded execution history log (`AutomationLog`).
+3. **Versioned Opt-In Scoped Local API (`jenzo-core/src/api.rs`):**
+   - Added localhost-only (`127.0.0.1`) `/api/v1/*` REST API + sanitized Server-Sent Events (`/api/v1/events`) + **OpenAPI 3.1.0** (`/api/v1/openapi.json`), disabled by default (`opt-in`).
+   - Protected with SHA-256-hashed scoped Bearer tokens (`read`, `downloads:write`, `models`, `admin`), anti-CSRF `Origin`/`Host` validation (`403`), `4 MiB` body cap, `429` auth-failure rate limiting, managed-directory write scoping, and strictly sanitized `PublicDownloadItem` DTOs (zero cookies/passwords/tokens exposed).
+4. **Official CLI (`jdm`) & Safe Opt-In MCP Server (`crates/jenzo-cli`):**
+   - Added standalone lightweight `jdm` binary (`health`, `stats`, `list`, `add`, `metalink`, `pause`, `resume`, `remove`, `queue`, `model ollama|github|local`, `automation logs|poll-rss`, `openapi`).
+   - Built **`jdm mcp`** — an opt-in Model Context Protocol (`2024-11-05` JSON-RPC 2.0 over stdio) server exposing 8 strictly scoped tools backed by the Local API, excluding credentials, cookies, settings, and shell execution.
+
+---
+
 ## [1.8.0] — 2026-11-27
 
 ### ⚡ Next-Generation Download Engine & Verified Benchmark Lab

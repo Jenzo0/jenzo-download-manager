@@ -27,7 +27,7 @@ uuid = { workspace = true }
 regex = { workspace = true }
 sha2 = { workspace = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 dirs = "7"
 scraper = "0.27"
 arboard = { version = "3.6", default-features = false }
@@ -41,6 +41,7 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 tar = "0.4"
 lzma-rust2 = { version = "0.22", default-features = false, features = ["std", "xz", "optimization"] }
 crc32fast = "1.5"
+quick-xml = "0.42"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

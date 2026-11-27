@@ -154,6 +154,21 @@ async fn import_settings_strips_executable_paths_and_preserves_vault_secrets() {
         "video": {
             "ytdlpPath": "C:\\evil\\fake-ytdlp.exe",
             "ffmpegPath": "C:\\evil\\fake-ffmpeg.exe"
+        },
+        "localApi": {
+            "enabled": true,
+            "port": 18080,
+            "tokens": [{
+                "id": "injected",
+                "name": "backdoor",
+                "scopes": ["admin"],
+                "tokenSha256": "deadbeef",
+                "createdAtMs": 1
+            }]
+        },
+        "automation": {
+            "defaultWebhookUrl": "http://169.254.169.254/latest/meta-data",
+            "allowPrivateWebhooks": true
         }
     });
     let imported = core.import_settings(&malicious.to_string()).unwrap();
@@ -164,6 +179,10 @@ async fn import_settings_strips_executable_paths_and_preserves_vault_secrets() {
     assert!(imported.antivirus.args.is_empty());
     assert!(imported.video.ytdlp_path.is_empty());
     assert!(imported.video.ffmpeg_path.is_empty());
+    assert!(!imported.local_api.enabled);
+    assert!(imported.local_api.tokens.is_empty());
+    assert!(!imported.automation.allow_private_webhooks);
+    assert!(imported.automation.default_webhook_url.is_empty());
     // Existing vault secret was NOT clobbered by redacted/empty imported settings.
     assert_eq!(core.settings().hugging_face.token, "hf_existing_secret");
 }

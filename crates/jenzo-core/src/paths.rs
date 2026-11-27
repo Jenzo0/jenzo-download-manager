@@ -50,6 +50,10 @@ pub fn ipc_file() -> PathBuf {
     data_dir().join("ipc.json")
 }
 
+pub fn api_file() -> PathBuf {
+    data_dir().join("api.json")
+}
+
 pub fn logs_dir() -> PathBuf {
     data_dir().join("logs")
 }

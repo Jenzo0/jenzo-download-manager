@@ -6,7 +6,9 @@
 //! layer over this crate, which keeps all business logic testable headlessly.
 
 pub mod antivirus;
+pub mod api;
 pub mod archive;
+pub mod automation;
 pub mod categories;
 pub mod clipboard;
 pub mod db;
@@ -17,6 +19,7 @@ pub mod ipc;
 pub mod manager;
 pub mod media;
 pub mod model;
+pub mod models;
 pub mod paths;
 pub mod platform;
 mod rt;

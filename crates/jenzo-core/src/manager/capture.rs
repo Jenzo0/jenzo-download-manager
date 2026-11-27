@@ -282,13 +282,36 @@ impl Core {
         None
     }
 
-    fn build_item(&self, n: NewItem, settings: &Settings) -> DownloadItem {
+    fn build_item(&self, mut n: NewItem, settings: &Settings) -> DownloadItem {
         let kind = n.kind.unwrap_or_else(|| ItemKind::from_url(&n.url));
         let file_name = n
             .file_name
             .clone()
             .map(|f| super::sanitize_name(&f))
             .unwrap_or_else(|| name_from_url(&n.url));
+        let auto_match = crate::automation::evaluate_rules(
+            &settings.automation.rules,
+            &crate::automation::RuleInput {
+                url: &n.url,
+                file_name: &file_name,
+                size: n.size,
+            },
+        );
+        if let Some(ref m) = auto_match {
+            self.record_automation(
+                "rule",
+                &m.rule_name,
+                &file_name,
+                true,
+                format!("Matched rule {}", m.rule_id),
+            );
+            if n.save_dir.is_none() {
+                n.save_dir = m.save_dir.clone();
+            }
+            if n.category.is_none() {
+                n.category = m.category.clone();
+            }
+        }
         let category = n.category.clone().unwrap_or_else(|| {
             let st = self.0.state.lock();
             categories::classify(&st.categories, &file_name)

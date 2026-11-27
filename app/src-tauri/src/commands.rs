@@ -1107,3 +1107,82 @@ pub async fn extract_archive(
 pub async fn boost_torrent_trackers(core: State<'_, Core>, id: String) -> CmdResult<usize> {
     core.boost_torrent_trackers(&id).map_err(err)
 }
+
+#[tauri::command]
+pub async fn inspect_ollama_model(
+    core: State<'_, Core>,
+    model_ref: String,
+) -> CmdResult<jenzo_core::models::ModelInspection> {
+    core.inspect_ollama_model(&model_ref).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn inspect_github_model_release(
+    core: State<'_, Core>,
+    repo_ref: String,
+) -> CmdResult<jenzo_core::models::ModelInspection> {
+    core.inspect_github_model_release(&repo_ref)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn scan_local_models(
+    core: State<'_, Core>,
+    compute_hashes: Option<bool>,
+) -> CmdResult<jenzo_core::models::LocalLibraryReport> {
+    let core = core.inner().clone();
+    let hashes = compute_hashes.unwrap_or(false);
+    tokio::task::spawn_blocking(move || core.scan_local_models(None, hashes))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn add_model_assets(
+    core: State<'_, Core>,
+    req: jenzo_core::models::ModelDownloadRequest,
+) -> CmdResult<Vec<DownloadItem>> {
+    core.add_model_assets(req).map_err(err)
+}
+
+#[tauri::command]
+pub async fn create_api_token(
+    core: State<'_, Core>,
+    name: String,
+    scopes: Vec<jenzo_core::api::ApiScope>,
+    write_discovery: Option<bool>,
+) -> CmdResult<jenzo_core::api::CreatedApiToken> {
+    core.create_api_token(name, scopes, write_discovery.unwrap_or(false))
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn revoke_api_token(core: State<'_, Core>, id: String) -> CmdResult<bool> {
+    core.revoke_api_token(&id).map_err(err)
+}
+
+#[tauri::command]
+pub async fn local_api_status(core: State<'_, Core>) -> CmdResult<serde_json::Value> {
+    let s = core.settings().local_api;
+    let port = core.local_api_port();
+    Ok(serde_json::json!({
+        "enabled": s.enabled,
+        "running": port.is_some(),
+        "port": port,
+        "tokenCount": s.tokens.len(),
+    }))
+}
+
+#[tauri::command]
+pub async fn automation_logs(
+    core: State<'_, Core>,
+) -> CmdResult<Vec<jenzo_core::automation::AutomationLogEntry>> {
+    Ok(core.automation_logs())
+}
+
+#[tauri::command]
+pub async fn poll_rss_feeds_now(core: State<'_, Core>) -> CmdResult<usize> {
+    Ok(core.poll_rss_feeds_now().await)
+}

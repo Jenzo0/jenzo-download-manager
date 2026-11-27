@@ -1,6 +1,6 @@
 # Implementation Progress Tracker
 
-> Active development branch: `feat/jdm-v1.8-hyperspeed-engine` (branched from `feat/jdm-v1.7-security-hardening` at `fdd0fc0`; `main` remains at `49ed23a` / `v1.6.1`).
+> Active development branch: `feat/jdm-v1.9-ecosystem` (branched from `feat/jdm-v1.8-hyperspeed-engine` at `b4b711d`; `main` remains at `49ed23a` / `v1.6.1`).
 
 ## Phase 0 — Engineering Audit & Baseline
 - [x] Full recursive source inspection across all 7 Rust crates, Tauri shell, React 19 UI, MV3 extensions, packaging, and CI workflows.
@@ -35,6 +35,12 @@
 - [x] **Optional Network Interface Binding (`netif.rs`, `http/client.rs`, `settings.rs`, `commands.rs`):** Added `list_network_interfaces`, `resolve_local_address`, `DownloadRequest::local_address`, `Connection.bind_interface`, and honest OS-routing limitation docs.
 - [x] **Reproducible Multi-Trial Benchmark Lab (`scripts/bench-lab/`):** Built cross-platform `run-bench.ps1` + `run-bench.sh` (`N >= 5` trials, SHA-256 verified, CSV/JSON/Markdown output with p50/p95/mean/peak RAM); executed 5-trial `release` vs `dist` (Thin-LTO) + `curl` run confirming `+19.2%` p50 unthrottled throughput (`142.2 MiB/s`) and `-25.9%` p95 latency in `[profile.dist]`.
 
+## Phase 3 — AI Model Center 2.0, CLI, Local API, Automation & Safe MCP (`v1.9.0`)
+- [x] **AI Model Center 2.0 (`jenzo-core/src/models.rs`):** Ollama Registry OCI v2 manifest/blob inspector, GitHub Releases model asset discovery, read-only local model library scanner (`BLAKE3` duplicate detection), numeric RAM/VRAM fit estimation, and disk-space preflight.
+- [x] **Unified Automation Engine (`jenzo-core/src/automation.rs`):** Multi-condition download rules (domain, extension, safe size-capped filename regex, size), overnight bandwidth schedules, pure-Rust RSS 2.0/Atom feed poller with GUID deduplication, SSRF-hardened post-download webhooks (DNS + private/metadata IP block), and bounded execution history log.
+- [x] **Versioned Scoped Local API (`jenzo-core/src/api.rs`):** Opt-in localhost-only (`127.0.0.1`) `/api/v1/*` REST + sanitized SSE stream + OpenAPI 3.1.0 spec with SHA-256-hashed scoped tokens (`read`, `downloads:write`, `models`, `admin`), anti-CSRF `Origin`/`Host` checks, `429` rate limiting, managed-dir scoping, and zero-secret DTOs.
+- [x] **Official CLI (`jdm`) & Safe Opt-In MCP Server (`crates/jenzo-cli`):** Standalone lightweight binary controlling JDM over the Scoped Local API plus `jdm mcp` (JSON-RPC 2.0 stdio server exposing 8 strictly safe tools with zero credential/shell/settings access).
+- [x] **Tauri & Security Integration:** Wired 9 new Tauri commands (`commands.rs`, `main.rs`) and hardened `Settings::sanitize_imported()` to strip imported Local API tokens and private webhook URLs.
+
 ## Upcoming Phases
-- [ ] **Phase 3 (`v1.9.0`):** AI Model Center (Ollama + GitHub Releases + local library), `jenzo-cli`, scoped localhost API, Automation Center, safe MCP bridge.
 - [ ] **Phase 4 (`v2.0.0`):** AMOLED theme, Diagnostics Center UI, JTM real telemetry, store-ready extensions, Winget/Scoop/Homebrew/Linux packaging.

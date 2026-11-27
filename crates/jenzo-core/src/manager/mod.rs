@@ -123,6 +123,11 @@ pub(crate) struct Inner {
     pub outcomes: mpsc::UnboundedSender<JobOutcome>,
     pub data_dir: PathBuf,
     pub ipc: Mutex<Option<crate::ipc::IpcServer>>,
+    pub local_api: Mutex<Option<crate::api::LocalApiServer>>,
+    pub automation_log: Mutex<crate::automation::AutomationLog>,
+    pub rss_seen: Mutex<HashSet<String>>,
+    pub rss_last_polled: Mutex<HashMap<String, std::time::Instant>>,
+    pub active_bw_schedule: Mutex<Option<(String, u64)>>,
     pub clipboard: Mutex<Option<crate::clipboard::ClipboardMonitor>>,
     pub post_action_cancel: Mutex<Option<tokio_util::sync::CancellationToken>>,
     /// Last time the browser extension talked to us (ms since epoch, 0 = never).
@@ -291,6 +296,11 @@ impl Core {
             outcomes: outcome_tx,
             data_dir: opts.data_dir.clone(),
             ipc: Mutex::new(None),
+            local_api: Mutex::new(None),
+            automation_log: Mutex::new(crate::automation::AutomationLog::default()),
+            rss_seen: Mutex::new(HashSet::new()),
+            rss_last_polled: Mutex::new(HashMap::new()),
+            active_bw_schedule: Mutex::new(None),
             clipboard: Mutex::new(None),
             post_action_cancel: Mutex::new(None),
             ext_seen: std::sync::atomic::AtomicI64::new(
@@ -319,6 +329,9 @@ impl Core {
             {
                 Ok(server) => *core.0.ipc.lock() = Some(server),
                 Err(e) => tracing::error!("browser IPC unavailable: {e}"),
+            }
+            if core.settings().local_api.enabled {
+                core.sync_local_api(None).await;
             }
         }
         if opts.clipboard {
@@ -395,6 +408,314 @@ impl Core {
 
     pub fn ipc_port(&self) -> Option<u16> {
         self.0.ipc.lock().as_ref().map(|s| s.info.port)
+    }
+
+    pub fn local_api_port(&self) -> Option<u16> {
+        self.0.local_api.lock().as_ref().map(|s| s.info.port)
+    }
+
+    /// Snapshot of all download items (sanitized).
+    pub fn items(&self) -> Vec<DownloadItem> {
+        self.0.state.lock().items.values().cloned().collect()
+    }
+
+    /// Live speed (bytes/s) for a running download, or `0` when inactive.
+    pub fn item_live_speed(&self, id: &str) -> u64 {
+        let st = self.0.state.lock();
+        match (st.jobs.get(id), st.items.get(id)) {
+            (Some(job), Some(item)) => job.progress(item).speed,
+            _ => 0,
+        }
+    }
+
+    /// Snapshot of configured categories.
+    pub fn categories(&self) -> Vec<Category> {
+        self.0.state.lock().categories.clone()
+    }
+
+    pub fn api_tokens(&self) -> Vec<crate::api::ApiTokenRecord> {
+        self.0.state.lock().settings.local_api.tokens.clone()
+    }
+
+    /// Mints a new scoped Bearer token for the opt-in Local API. Only the SHA-256 hash is
+    /// persisted in `Settings`; the plaintext token is returned once.
+    pub fn create_api_token(
+        &self,
+        name: String,
+        scopes: Vec<crate::api::ApiScope>,
+        write_discovery: bool,
+    ) -> Result<crate::api::CreatedApiToken> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow!("Token name cannot be empty"));
+        }
+        if scopes.is_empty() {
+            return Err(anyhow!("At least one API scope is required"));
+        }
+        let created = crate::api::mint_token(trimmed, scopes);
+        let settings = {
+            let mut st = self.0.state.lock();
+            st.settings.local_api.tokens.push(created.record.clone());
+            st.settings.clone()
+        };
+        self.0.db.set_setting(
+            "settings",
+            &serde_json::to_string(&settings.redacted_for_storage())?,
+        )?;
+        if write_discovery {
+            self.0.secrets.set("local_api_cli_token", &created.token);
+            let core = self.clone();
+            let tok = created.token.clone();
+            tokio::spawn(async move {
+                if core.settings().local_api.enabled {
+                    core.sync_local_api(Some(tok)).await;
+                }
+            });
+        }
+        let ui = settings.redacted_for_ui();
+        self.emit(CoreEvent::SettingsChanged(Box::new(ui)));
+        Ok(created)
+    }
+
+    /// Revokes a scoped Local API token by ID.
+    pub fn revoke_api_token(&self, id: &str) -> Result<bool> {
+        let (removed, settings) = {
+            let mut st = self.0.state.lock();
+            let before = st.settings.local_api.tokens.len();
+            st.settings.local_api.tokens.retain(|t| t.id != id);
+            (
+                st.settings.local_api.tokens.len() != before,
+                st.settings.clone(),
+            )
+        };
+        if removed {
+            self.0.db.set_setting(
+                "settings",
+                &serde_json::to_string(&settings.redacted_for_storage())?,
+            )?;
+            let ui = settings.redacted_for_ui();
+            self.emit(CoreEvent::SettingsChanged(Box::new(ui)));
+        }
+        Ok(removed)
+    }
+
+    /// Starts or stops the opt-in localhost Scoped Local API server to match `settings.local_api`.
+    pub async fn sync_local_api(&self, discovery_token: Option<String>) {
+        let cfg = self.settings().local_api;
+        if !cfg.enabled {
+            self.0.local_api.lock().take();
+            return;
+        }
+        let already_same_port = self.0.local_api.lock().as_ref().is_some_and(|s| {
+            discovery_token.is_none() && (cfg.port == 0 || s.info.port == cfg.port)
+        });
+        if already_same_port {
+            return;
+        }
+        // Drop previous listener before rebinding if port/discovery changed.
+        self.0.local_api.lock().take();
+        let tok = discovery_token.or_else(|| self.0.secrets.get("local_api_cli_token"));
+        match crate::api::LocalApiServer::start(
+            self.clone(),
+            cfg.port,
+            &self.0.data_dir.join("api.json"),
+            tok,
+        )
+        .await
+        {
+            Ok(srv) => *self.0.local_api.lock() = Some(srv),
+            Err(e) => tracing::error!("scoped local API failed to start: {e}"),
+        }
+    }
+
+    pub fn automation_logs(&self) -> Vec<crate::automation::AutomationLogEntry> {
+        self.0.automation_log.lock().list()
+    }
+
+    pub(crate) fn record_automation(
+        &self,
+        kind: &str,
+        rule_name: impl Into<String>,
+        target: impl Into<String>,
+        success: bool,
+        detail: impl Into<String>,
+    ) {
+        self.0
+            .automation_log
+            .lock()
+            .record(crate::automation::AutomationLogEntry {
+                timestamp_ms: now_ms(),
+                kind: kind.to_string(),
+                rule_name: rule_name.into(),
+                target: target.into(),
+                success,
+                detail: detail.into(),
+            });
+    }
+
+    /// Polls all enabled RSS/Atom feeds immediately and queues matching new items.
+    pub async fn poll_rss_feeds_now(&self) -> usize {
+        let feeds = self.settings().automation.rss_feeds;
+        let mut total_queued = 0usize;
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent(format!("Jenzo-RSS/{}", crate::APP_VERSION))
+            .build()
+        else {
+            return 0;
+        };
+        for rule in feeds.into_iter().filter(|r| r.enabled) {
+            let Ok(u) = url::Url::parse(rule.feed_url.trim()) else {
+                self.record_automation(
+                    "rss",
+                    &rule.name,
+                    &rule.feed_url,
+                    false,
+                    "Invalid feed URL",
+                );
+                continue;
+            };
+            if !matches!(u.scheme(), "http" | "https") {
+                continue;
+            }
+            match client.get(u).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(bytes) = resp.bytes().await {
+                        match crate::automation::parse_feed_xml(&bytes) {
+                            Ok(entries) => {
+                                let new_entries = {
+                                    let mut seen = self.0.rss_seen.lock();
+                                    crate::automation::select_new_feed_entries(
+                                        &rule, entries, &mut seen,
+                                    )
+                                };
+                                match new_entries {
+                                    Ok(matched) if !matched.is_empty() => {
+                                        let count = matched.len();
+                                        let items: Vec<NewItem> = matched
+                                            .into_iter()
+                                            .map(|e| NewItem {
+                                                url: e.url,
+                                                save_dir: rule.save_dir.clone(),
+                                                description: format!(
+                                                    "RSS ({}): {}",
+                                                    rule.name, e.title
+                                                ),
+                                                ..NewItem::default()
+                                            })
+                                            .collect();
+                                        let mode = if let Some(ref qid) = rule.queue_id {
+                                            StartMode::Queue(qid.clone())
+                                        } else if rule.auto_start {
+                                            StartMode::Now
+                                        } else {
+                                            StartMode::Later
+                                        };
+                                        match self.add_items(items, mode) {
+                                            Ok(_) => {
+                                                total_queued += count;
+                                                self.record_automation(
+                                                    "rss",
+                                                    &rule.name,
+                                                    &rule.feed_url,
+                                                    true,
+                                                    format!("Queued {count} new item(s)"),
+                                                );
+                                            }
+                                            Err(e) => {
+                                                self.record_automation(
+                                                    "rss",
+                                                    &rule.name,
+                                                    &rule.feed_url,
+                                                    false,
+                                                    e.to_string(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    Ok(_) => {}
+                                    Err(e) => self.record_automation(
+                                        "rss",
+                                        &rule.name,
+                                        &rule.feed_url,
+                                        false,
+                                        e.to_string(),
+                                    ),
+                                }
+                            }
+                            Err(e) => self.record_automation(
+                                "rss",
+                                &rule.name,
+                                &rule.feed_url,
+                                false,
+                                e.to_string(),
+                            ),
+                        }
+                    }
+                }
+                Ok(resp) => self.record_automation(
+                    "rss",
+                    &rule.name,
+                    &rule.feed_url,
+                    false,
+                    format!("HTTP {}", resp.status().as_u16()),
+                ),
+                Err(e) => {
+                    self.record_automation("rss", &rule.name, &rule.feed_url, false, e.to_string())
+                }
+            }
+            self.0
+                .rss_last_polled
+                .lock()
+                .insert(rule.id.clone(), std::time::Instant::now());
+        }
+        total_queued
+    }
+
+    fn automation_tick(&self) {
+        let s = self.settings();
+        let now = chrono::Local::now().naive_local();
+        let active =
+            crate::automation::active_bandwidth_limit(&s.automation.bandwidth_schedules, now);
+        let changed = {
+            let mut slot = self.0.active_bw_schedule.lock();
+            if *slot != active {
+                *slot = active.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            if let Some((ref name, limit)) = active {
+                self.0.engine.global_limiter().set_rate(limit);
+                self.record_automation(
+                    "schedule",
+                    name,
+                    "global_limiter",
+                    true,
+                    if limit == 0 {
+                        "Bandwidth schedule active: unlimited".to_string()
+                    } else {
+                        format!("Bandwidth schedule active: {limit} B/s")
+                    },
+                );
+            } else {
+                let global = if s.downloads.speed_limiter_enabled {
+                    s.downloads.speed_limit
+                } else {
+                    0
+                };
+                self.0.engine.global_limiter().set_rate(global);
+                self.record_automation(
+                    "schedule",
+                    "default",
+                    "global_limiter",
+                    true,
+                    "Bandwidth schedule ended; restored default speed limit",
+                );
+            }
+        }
     }
 
     pub fn bootstrap(&self) -> Bootstrap {
@@ -507,6 +828,10 @@ impl Core {
             &serde_json::to_string(&settings.redacted_for_storage())?,
         )?;
         self.apply_runtime_settings();
+        if self.0.ipc.lock().is_some() {
+            let core = self.clone();
+            tokio::spawn(async move { core.sync_local_api(None).await });
+        }
         let ui_settings = settings.redacted_for_ui();
         self.emit(CoreEvent::SettingsChanged(Box::new(ui_settings.clone())));
         Ok(ui_settings)
@@ -997,6 +1322,32 @@ impl Core {
                 core.queue_tick();
             }
         });
+        // Automation bandwidth schedules & RSS feed polling every 30 s.
+        let core = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(30));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                core.automation_tick();
+                let due_rss = {
+                    let feeds = core.settings().automation.rss_feeds;
+                    let last = core.0.rss_last_polled.lock();
+                    feeds.iter().any(|r| {
+                        if !r.enabled {
+                            return false;
+                        }
+                        let interval = Duration::from_secs(
+                            u64::from(r.poll_interval_mins.clamp(5, 1440)) * 60,
+                        );
+                        last.get(&r.id).is_none_or(|t| t.elapsed() >= interval)
+                    })
+                };
+                if due_rss {
+                    let _ = core.poll_rss_feeds_now().await;
+                }
+            }
+        });
     }
 
     fn progress_tick(&self, sample_history: bool) {
@@ -1142,6 +1493,61 @@ impl Core {
                                         title: "Archive extracted".into(),
                                         body: dest.to_string_lossy().into_owned(),
                                     });
+                                }
+                            });
+                        }
+                        // Fire matching Automation Rule webhook or default post-download webhook.
+                        let rule_hook = crate::automation::evaluate_rules(
+                            &s.automation.rules,
+                            &crate::automation::RuleInput {
+                                url: &item.url,
+                                file_name: &item.file_name,
+                                size: item.size,
+                            },
+                        )
+                        .and_then(|m| m.webhook_url.map(|u| (m.rule_name, u)));
+                        let hook = rule_hook.or_else(|| {
+                            (!s.automation.default_webhook_url.trim().is_empty()).then(|| {
+                                (
+                                    "default".to_string(),
+                                    s.automation.default_webhook_url.trim().to_string(),
+                                )
+                            })
+                        });
+                        if let Some((rule_name, hook_url)) = hook {
+                            let core_clone = self.clone();
+                            let allow_private = s.automation.allow_private_webhooks;
+                            let payload = crate::automation::WebhookPayload {
+                                event: "download.completed".into(),
+                                item_id: item.id.clone(),
+                                file_name: item.file_name.clone(),
+                                status: "completed".into(),
+                                size: item.size,
+                                category: item.category.clone(),
+                                timestamp_ms: now_ms(),
+                            };
+                            tokio::spawn(async move {
+                                match crate::automation::dispatch_webhook(
+                                    &hook_url,
+                                    allow_private,
+                                    &payload,
+                                )
+                                .await
+                                {
+                                    Ok(code) => core_clone.record_automation(
+                                        "webhook",
+                                        rule_name,
+                                        hook_url,
+                                        true,
+                                        format!("HTTP {code}"),
+                                    ),
+                                    Err(e) => core_clone.record_automation(
+                                        "webhook",
+                                        rule_name,
+                                        hook_url,
+                                        false,
+                                        e.to_string(),
+                                    ),
                                 }
                             });
                         }
@@ -1445,6 +1851,7 @@ impl Core {
         if let Some(t) = self.0.torrent.get() {
             t.shutdown().await;
         }
+        self.0.local_api.lock().take();
         self.0.ipc.lock().take();
         platform::set_keep_awake(false);
         // Fold the write-ahead log back into jenzo.db and keep a rotating backup.
@@ -1645,6 +2052,7 @@ fn restrict_permissions(data_dir: &Path) {
         "settings.json",
         "vault.dpapi",
         "ipc.json",
+        "api.json",
     ] {
         let p = data_dir.join(f);
         if p.exists() {

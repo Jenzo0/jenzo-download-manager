@@ -5,7 +5,8 @@
 | Crate / Package | Role | Key Modules |
 | :--- | :--- | :--- |
 | `crates/jenzo-engine` | UI- and DB-free async download engine (Tokio, Reqwest 0.13, Rustls/aws-lc-rs, blake3, quick-xml, network-interface, suppaftp, m3u8-rs, dash-mpd-core) | `segmented/{adaptive,supervisor,table,worker,writer}`, `http/{client,fetcher,download,auth,remote}`, `metalink`, `netif`, `storage`, `filename`, `limiter`, `hostlimits`, `resume`, `checksum`, `ftp`, `media/{hls,dash,remux}` |
-| `crates/jenzo-core` | Headless application core | `manager/{mod,capture,jobs,queues,grab,peek}`, `db`, `secrets`, `archive`, `ipc`, `settings`, `categories`, `scheduler`, `huggingface`, `grabber`, `media`, `zipdir`, `antivirus`, `clipboard`, `platform`, `paths` |
+| `crates/jenzo-core` | Headless application core | `manager/{mod,capture,jobs,queues,grab,peek}`, `db`, `secrets`, `archive`, `ipc`, `api`, `automation`, `models`, `settings`, `categories`, `scheduler`, `huggingface`, `grabber`, `media`, `zipdir`, `antivirus`, `clipboard`, `platform`, `paths` |
+| `crates/jenzo-cli` | Standalone `jdm` CLI & opt-in MCP JSON-RPC 2.0 stdio server (`jdm mcp`) | `main`, `client` (symlink-safe loopback discovery), `mcp` (8 scoped read/download/model tools) |
 | `crates/jenzo-video` | Managed `yt-dlp`, `ffmpeg`, `deno` provisioning, probing, slicing & media conversion | `tools`, `probe`, `choices`, `plan`, `ffmpeg`, `process`, `sponsorblock`, `media/{convert,shrink,pack,probe}` |
 | `crates/jenzo-torrent` | Embedded BitTorrent / Magnet client (`librqbit` v9) for `JTM` mode | `lib.rs` (`TorrentEngine`, fast-resume, selective files, limits) |
 | `crates/jenzo-native-host` | Stateless browser Native Messaging stdio ↔ loopback HTTP relay & registry installer | `host`, `ipc`, `framing`, `protocol`, `registration`, `paths` |
