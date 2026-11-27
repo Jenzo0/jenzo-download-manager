@@ -147,7 +147,7 @@ JDM integrates natively with **Google Chrome, Microsoft Edge, Brave, Opera, Viva
 - **Automatic Download Interception & Floating Video Button:** Intercepts browser downloads in `< 250 ms` (hold `Alt` to bypass) and injects a clean quality-picker button on web videos.
 
 <p align="center">
-  <img src="docs/screenshots/settings-browser-integration.png" width="920" alt="Browser Integration & One-Click Unpacked Extension Loader">
+  <img src="docs/screenshots/browser-integration.png" width="920" alt="Browser Integration & One-Click Unpacked Extension Loader">
 </p>
 
 ---
