@@ -35,7 +35,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 rustls-platform-verifier = "0.7"
 http-auth = "0.1.10"
 ntlmclient = "0.2"
-base64 = "0.22"
+base64 = "0.23"
 fastrand = "2.5"
 parking_lot = "0.12"
 fs4 = { version = "1.1", features = ["sync"] }
