@@ -2,20 +2,23 @@
 
 [advisories]
 version = 2
-yanked = "warn"
+# In cargo-deny v2, all RustSec vulnerabilities are denied unconditionally.
+unmaintained = "all"
+yanked = "deny"
 ignore = [
-    # Unmaintained notice only (no vulnerability); migration to `jiff` tracked separately.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice (no CVE); migration tracked separately" },
-    # Transitive via librqbit-utp 0.7.0 (`ringbuf = ^0.4.7`); only triggers if element Drop panics, not reachable for byte buffers.
-    { id = "RUSTSEC-2026-0293", reason = "pinned by librqbit-utp 0.7.0; byte elements cannot panic on Drop" },
-    # Transitive via tauri-plugin-updater 2.12.0 (`zip = ^4`). JDM's own archive extractor uses patched zip >= 9.8.2
-    # with strict custom path/symlink checks; tauri-plugin-updater only processes Ed25519-signed release bundles.
-    { id = "RUSTSEC-2026-0367", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (signed update bundles only)" },
-    { id = "RUSTSEC-2026-0368", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (signed update bundles only)" },
-    { id = "RUSTSEC-2026-0369", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (signed update bundles only)" },
-    { id = "RUSTSEC-2026-0429", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (signed update bundles only)" },
-    { id = "RUSTSEC-2026-0545", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (signed update bundles only)" },
-    { id = "RUSTSEC-2026-0548", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0; JDM extractor uses patched zip 9.8.2" },
+    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-01): unmaintained notice only (no CVE); migration to `jiff` planned.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice (no CVE); tracked under DEP-01 in AUDIT_AND_DEFECTS.md" },
+    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-02): pinned by librqbit-utp 0.7.0 (`ringbuf = ^0.4.7`); byte elements cannot panic on Drop.
+    { id = "RUSTSEC-2026-0293", reason = "pinned by librqbit-utp 0.7.0 (DEP-02); byte buffers cannot panic in Drop" },
+    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-03): pinned by tauri-plugin-updater 2.12.0 (`zip = ^4`).
+    # JDM's own archive extractor uses patched zip >= 9.8.2 with strict custom path/symlink checks;
+    # tauri-plugin-updater only executes when TAURI_SIGNING_PRIVATE_KEY is configured and verifies Ed25519 signatures before extraction.
+    { id = "RUSTSEC-2026-0367", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0368", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0369", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0429", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0545", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0548", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03); JDM extractor uses patched zip 9.8.2" },
 ]
 
 [licenses]
