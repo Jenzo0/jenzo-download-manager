@@ -95,6 +95,7 @@ jobs:
         with:
           name: rust-coverage-lcov
           path: lcov.info
+          retention-days: 5
           if-no-files-found: ignore
 
   security-audit:

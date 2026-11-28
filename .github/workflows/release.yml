@@ -223,12 +223,14 @@ jobs:
             target/${{ matrix.target }}/release/bundle/**/*.app.tar.gz
             target/${{ matrix.target }}/release/bundle/**/*.sig
             packaging/out/*.zip
+          retention-days: 3
           if-no-files-found: error
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: runner.os == 'Linux'
         with:
           name: jenzo-extension
           path: extension/build/*.zip
+          retention-days: 3
 
   publish:
     name: Publish GitHub release
