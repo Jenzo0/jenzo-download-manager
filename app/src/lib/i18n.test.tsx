@@ -51,6 +51,58 @@ describe("translations", () => {
       const unused = Object.keys(CATALOGS[code]).filter((k) => !keys.has(k));
       expect(unused, `unused in ${code}.json`).toEqual([]);
     });
+    it(`${code} translates non-brand UI strings instead of leaving English fallbacks`, () => {
+      const BRAND_ALLOWLIST = new Set([
+        "Hugging Face",
+        "GitHub",
+        "Ollama",
+        "JDM",
+        "JTM",
+        "HTTP",
+        "HTTPS",
+        "SOCKS5",
+        "URL",
+        "MP4",
+        "MP3",
+        "FLAC",
+        "WAV",
+        "WebM",
+        "GIF",
+        "PNG",
+        "JPG",
+        "WebP",
+        "ZIP",
+        "OK",
+        "yt-dlp",
+        "ffmpeg",
+        "deno",
+        "SHA-256",
+        "BLAKE3",
+        "VirusTotal",
+        "LM Studio",
+        "Discord",
+        "WhatsApp",
+        "SponsorBlock",
+        "BitTorrent",
+        "DHT",
+        "UPnP",
+        "AMOLED",
+        "MCP",
+        "CLI",
+        "RSS",
+        "Metalink",
+      ]);
+      const untranslated = Object.entries(CATALOGS[code])
+        .filter(([key, val]) => {
+          if (typeof val !== "string") return false;
+          if (BRAND_ALLOWLIST.has(key)) return false;
+          // Pure symbols/numbers/placeholders or very short technical tokens (< 3 letters)
+          if (!/[a-zA-Z]{3,}/.test(key)) return false;
+          return val.trim() === key.trim();
+        })
+        .map(([key]) => key);
+      expect(untranslated, `untranslated English strings in ${code}.json`).toEqual([]);
+    });
   }
 
   it("plural texts have English forms and plural forms everywhere", () => {
