@@ -1,6 +1,6 @@
 # Maintainer: Jenzo <https://github.com/Jenzo0/jenzo-download-manager>
 pkgname=jenzo-download-manager-bin
-pkgver=1.0.1
+pkgver=1.0.2
 pkgrel=1
 pkgdesc="Fast, open-source 32-connection download manager (JDM), BitTorrent client (JTM), 8K video grabber, and AI model hub"
 arch=('x86_64')
@@ -15,7 +15,7 @@ provides=('jenzo-download-manager')
 conflicts=('jenzo-download-manager')
 options=('!strip')
 source=("Jenzo.Download.Manager_${pkgver}_amd64.deb::https://github.com/Jenzo0/jenzo-download-manager/releases/download/v${pkgver}/Jenzo.Download.Manager_${pkgver}_amd64.deb")
-sha256sums=('eaa91f772b98b0db291cd2c006f8fe9a016652d72731bb38af979e5563d149a8')
+sha256sums=('81fcd9d0a3ccb2833fd579d4f388595c7ffe4a73435d7e231cd33bd902c4a51a')
 
 package() {
   bsdtar -xf "${srcdir}/data.tar.gz" -C "${pkgdir}"

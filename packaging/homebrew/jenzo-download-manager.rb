@@ -1,9 +1,9 @@
 cask "jenzo-download-manager" do
   arch arm: "aarch64", intel: "x64"
 
-  version "1.0.1"
-  sha256 arm:   "479ca3fc6dcbed8e2331ff3bc31f793166504c46bb337821a208214526fb011b",
-         intel: "1fd5e573490e912f4c5c638f21604c16b2ed83df7674d9966b02a7ef8fc08fa1"
+  version "1.0.2"
+  sha256 arm:   "3f8c76d7bdd8ef95984c2f36458f7b87de0644bfd2dc7491fe59e690fd670623",
+         intel: "a6043e3ffa6f2e583919af9041c10185b50b7cec0b9d1a19a2d2207bae427664"
 
   url "https://github.com/Jenzo0/jenzo-download-manager/releases/download/v#{version}/Jenzo.Download.Manager_#{version}_#{arch}.dmg",
       verified: "github.com/Jenzo0/jenzo-download-manager/"
