@@ -1,0 +1,57 @@
+# cargo-deny configuration for Jenzo Download Manager (JDM & JTM)
+
+[advisories]
+version = 2
+# In cargo-deny v2, all RustSec vulnerabilities are denied unconditionally.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-01): unmaintained notice only (no CVE); migration to `jiff` planned.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice (no CVE); tracked under DEP-01 in AUDIT_AND_DEFECTS.md" },
+    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-02): pinned by librqbit-utp 0.7.0 (`ringbuf = ^0.4.7`); byte elements cannot panic on Drop.
+    { id = "RUSTSEC-2026-0293", reason = "pinned by librqbit-utp 0.7.0 (DEP-02); byte buffers cannot panic in Drop" },
+    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-03): pinned by tauri-plugin-updater 2.12.0 (`zip = ^4`).
+    # JDM's own archive extractor uses patched zip >= 9.8.2 with strict custom path/symlink checks;
+    # tauri-plugin-updater only executes when TAURI_SIGNING_PRIVATE_KEY is configured and verifies Ed25519 signatures before extraction.
+    { id = "RUSTSEC-2026-0367", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0368", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0369", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0429", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0545", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0548", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03); JDM extractor uses patched zip 9.8.2" },
+    # Upstream transitive unmaintained notices only (no CVEs), surfaced by `unmaintained = "all"`:
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error transitive build-time macro pinned by upstream; no CVE" },
+    { id = "RUSTSEC-2025-0060", reason = "crypto-hash transitive dependency pinned by upstream; no CVE" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant consolidated into zbus, pinned transitively by tauri-plugin-*; no CVE" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names consolidated into zbus, pinned transitively by tauri-plugin-*; no CVE" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive consolidated into zbus, pinned transitively by tauri-plugin-*; no CVE" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,44 @@
+{
+  "version": "1.0.1",
+  "description": "Jenzo Download Manager (JDM & JTM) — high-performance multi-connection download manager, BitTorrent client, video downloader, AI model hub, and CLI.",
+  "homepage": "https://github.com/Jenzo0/jenzo-download-manager",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Jenzo0/jenzo-download-manager/releases/download/v1.0.1/Jenzo-1.0.1-windows-x64-portable.zip",
+      "hash": "994790971bdc9852741b8af4742f7aafb47f90abd08db67ae279b9e5865ddd04"
+    }
+  },
+  "bin": [
+    [
+      "jenzo.exe",
+      "jenzo"
+    ],
+    [
+      "jdm.exe",
+      "jdm"
+    ]
+  ],
+  "shortcuts": [
+    [
+      "jenzo.exe",
+      "Jenzo Download Manager"
+    ]
+  ],
+  "persist": [
+    "data",
+    "portable.txt"
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/Jenzo0/jenzo-download-manager/releases/download/v$version/Jenzo-$version-windows-x64-portable.zip",
+        "hash": {
+          "url": "$baseurl/SHA256SUMS.txt",
+          "regex": "([a-fA-F0-9]{64})\\s+$basename"
+        }
+      }
+    }
+  }
+}
