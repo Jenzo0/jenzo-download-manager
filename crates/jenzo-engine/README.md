@@ -55,9 +55,10 @@ Data types (all `serde` Serialize/Deserialize):
   username,password}|Socks5{..}`),
   `destination: Destination {dir, file_name, conflict: Rename|Overwrite|Fail}`,
   `connections` (0 = default), `http: HttpPreference` (`Http1Only` default | `Auto` |
-  `Http3Experimental`), `checksum: Option<ExpectedChecksum {algo: Md5|Sha1|Sha256, hex}>`,
+  `Http3Experimental`), `checksum: Option<ExpectedChecksum {algo: Md5|Sha1|Sha256|Sha512|Blake3, hex}>`,
   `speed_limit` (0 = unlimited), `max_retries`, `max_request_size` (for example 10 MiB for
-  YouTube formats). `DownloadRequest::new(url, dir)` fills in the defaults.
+  YouTube formats), `ssrf_policy: SsrfPolicy` (`NoCrossOriginToPrivate` default | `StrictPublic` |
+  `AllowAll`). `DownloadRequest::new(url, dir)` fills in the defaults.
 * `MediaRequest`: `url`, `kind` (Auto|Hls|Dash), `variant` (Best | MaxHeight(h) |
   Index(i)), `headers`, `cookies`, `referer`, `user_agent`, `proxy`, `destination`,
   `connections` (parallel segments), `remux` (default true), `speed_limit`, `max_retries`.

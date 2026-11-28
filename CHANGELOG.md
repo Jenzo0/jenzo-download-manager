@@ -4,6 +4,25 @@ All notable features and changes for **Jenzo Download Manager** are documented i
 
 ---
 
+## [1.0.2] — 2026-11-28
+
+### 🔒 Security, Privacy & Supply-Chain Hardening
+- **Engine-Layer SSRF & DNS-Rebinding Defense (`jenzo-engine::ssrf`, `jenzo-core`):** Introduced `SsrfPolicy` (`NoCrossOriginToPrivate` default / `StrictPublic` / `AllowAll`) and `SsrfGuardResolver` (custom `reqwest::dns::Resolve`) validating resolved IP addresses at TCP connect time and across every HTTP redirect hop — eliminating DNS-rebinding TOCTOU windows. Enforced `SsrfPolicy` across direct HTTP downloads, mirrors, HLS/DASH playlists and AES-128 key URIs (`media/mod.rs`), Ollama/AI model registry lookups (`models.rs`), Local API (`/api/v1/*`), MCP (`jdm mcp`), and RSS/Atom polling (now controlled by a dedicated `automation.allowPrivateRss` opt-in flag, default `false`), while keeping manual GUI LAN/NAS downloads intact.
+- **Portable Vault & SQLite Recovery Hardening (`secrets.rs`, `db.rs`):** Legacy plaintext portable vaults on macOS/Linux now immediately re-encrypt to authenticated `JDMV1` on first startup; headless machine-key fallbacks expose an explicit diagnostic warning in `backend_name()`; SQLite corruption quarantine now preserves companion `-wal`/`-shm` files alongside `.db.corrupt-*` and logs backup-restore copy failures explicitly.
+- **Privacy Hygiene:** Completely removed the bundled personal payment QR asset and related donation UI/README references, and purged the image from repository history.
+- **Supply-Chain, CI & Release Hardening (`.github/`, `deny.toml`):**
+  - Pinned every GitHub Action across `ci.yml`, `release.yml`, `pages.yml`, and `badge-refresh.yml` to immutable 40-character commit SHAs.
+  - Added `.github/dependabot.yml` (weekly updates for Cargo, npm `/app` & `/extension`, and GitHub Actions).
+  - Generated and uploaded a real **CycloneDX SBOM** (`jenzo-sbom.cdx.json`) alongside `SHA256SUMS.txt` on every release, and fixed the release publish condition so partial builds never publish an incomplete release (`needs.build.result == 'success'`).
+  - Added a `cargo-llvm-cov` coverage gate (`--fail-under-lines 35`) in CI and hardened `deny.toml` (`unmaintained = "all"`, `yanked = "deny"`).
+
+### 🧪 Testing, UI Craft & Documentation
+- **New Integration Test Suites:** Added `crates/jenzo-engine/tests/ssrf.rs`, `crates/jenzo-cli/tests/cli_mcp.rs` (end-to-end `jdm mcp` JSON-RPC stdio contract), `crates/jenzo-torrent/tests/session.rs`, Ollama SSRF unit tests in `models.rs`, and an untranslated-English guard in `app/src/lib/i18n.test.tsx`.
+- **Self-Hosted Arabic Font & Cleaner Production Bundle:** Bundled **Noto Sans Arabic Variable** (SIL OFL 1.1) locally alongside Inter and JetBrains Mono for crisp offline Arabic RTL rendering; gated `app/src/lib/mock.ts` behind `import.meta.env.DEV` so mock fixtures are excluded from production Tauri builds; strengthened `ToastHost` ARIA landmarks (`role="region"`, `aria-atomic="true"`).
+- **Documentation Accuracy:** Synchronized `ARCHITECTURE.md`, `crates/jenzo-engine/README.md`, `README.md`, `SECURITY.md`, `THIRD_PARTY.md`, `docs/engineering/TESTING_AND_BENCHMARKS.md`, and `docs/engineering/AUDIT_AND_DEFECTS.md` with exact code constants and verified test metrics.
+
+---
+
 ## [1.0.1] — 2026-11-27
 
 ### 🔒 Security & Privacy Hardening

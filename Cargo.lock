@@ -2929,7 +2929,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-cli"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "dirs 7.0.0",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3023,7 +3023,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-engine"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3069,7 +3069,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-native-host"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3081,7 +3081,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-testserver"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-torrent"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3117,7 +3117,7 @@ dependencies = [
 
 [[package]]
 name = "jenzo-video"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytes",
  "chrono",

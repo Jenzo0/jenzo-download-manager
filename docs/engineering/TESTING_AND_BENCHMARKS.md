@@ -4,10 +4,10 @@
 
 | Layer | Command (from `source/`) | Coverage |
 | :--- | :--- | :--- |
-| **Rust Unit & Integration** | `cargo test --workspace --exclude jenzo-app` | Download engine (HTTP/FTP/HLS/DASH, adaptive slow-start/AIMD controller, EWMA smart mirrors, Metalink v3/v4, BLAKE3/SHA-512/SHA-256/SHA-1/MD5, writer I/O telemetry, optional local IP binding, work-stealing, resume, auth, cross-origin cookie/auth stripping), Core manager, DB migrations & corruption recovery, SecretStore & Windows DPAPI/ACL, pure-Rust safe archive extraction, IPC boundary & rate limiting, Native Host relay, Video probing/planning/shrink, Torrent layout. |
+| **Rust Unit & Integration** | `cargo test --workspace --exclude jenzo-app` | 374 passing tests: Download engine (HTTP/FTP/HLS/DASH, engine-layer `SsrfPolicy` & `SsrfGuardResolver` redirect/DNS-rebinding defense, adaptive slow-start/AIMD controller, EWMA smart mirrors, Metalink v3/v4, BLAKE3/SHA-512/SHA-256/SHA-1/MD5, writer I/O telemetry, optional local IP binding, work-stealing, resume, auth, cross-origin cookie/auth stripping), Core manager, DB migrations & corruption recovery, SecretStore & Windows DPAPI/ACL, Ollama/AI model SSRF checks, pure-Rust safe archive extraction, IPC boundary & rate limiting, Native Host relay, `jdm` CLI & `jdm mcp` stdio JSON-RPC integration, Video probing/planning/shrink, Torrent offline session & layout. |
 | **Rust Static Analysis** | `cargo clippy --workspace --all-targets -- -D warnings` & `cargo fmt --all -- --check` | Strict zero-warning lint gate including Tauri shell (`jenzo-app`). |
-| **Frontend (React 19)** | `npm run typecheck --prefix app && npm test --prefix app` | TypeScript strict checks + Vitest unit suite (73 tests: i18n RTL/plurals, store, UI logic, media, layers, version, update schedule). |
-| **Browser Extension (MV3)** | `npm run typecheck --prefix extension && npm test --prefix extension` | TypeScript strict checks + Vitest unit suite (57 tests: capture cookies, correlator, media sniffer, native bridge, rules, variants). |
+| **Frontend (React 19)** | `npm run typecheck --prefix app && npm test --prefix app` | TypeScript strict checks + Vitest unit suite (61 tests across 11 files: EN/AR RTL & untranslated-value guard, store, UI logic, media, layers, version, update schedule). |
+| **Browser Extension (MV3)** | `npm run typecheck --prefix extension && npm test --prefix extension` | TypeScript strict checks + Vitest unit suite (58 tests across 7 files: capture cookies, correlator, media sniffer, native bridge, rules, variants). |
 | **Supply Chain (CI)** | `cargo deny check` & `npm audit --omit=dev --audit-level=high` | License compliance, CVE advisories, source registry pinning. |
 
 ## Benchmark Honesty Standard
