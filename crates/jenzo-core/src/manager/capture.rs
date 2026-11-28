@@ -51,6 +51,9 @@ pub struct NewItem {
     pub grabber_project: Option<String>,
     /// The HLS/DASH quality picked from the page menu's list (`None`: the best one).
     pub variant: Option<jenzo_engine::VariantSelection>,
+    /// Engine-layer SSRF policy propagated into `DownloadRequest` (automated API/MCP/RSS/Models
+    /// use `SsrfPolicy::StrictPublic` by default).
+    pub ssrf_policy: jenzo_engine::SsrfPolicy,
 }
 
 pub(crate) struct PendingCapture {

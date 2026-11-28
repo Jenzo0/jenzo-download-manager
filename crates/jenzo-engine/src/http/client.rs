@@ -8,6 +8,7 @@ use reqwest::redirect::Policy;
 
 use crate::error::EngineError;
 use crate::request::{HttpPreference, ProxyConfig};
+use crate::ssrf::{SsrfGuardResolver, SsrfPolicy, check_url};
 
 /// Maximum redirects followed.
 pub(crate) const MAX_REDIRECTS: usize = 10;
@@ -39,6 +40,10 @@ pub(crate) struct ClientSpec {
     pub pool_max_idle: usize,
     /// Optional local IP address to bind outgoing sockets to.
     pub local_address: Option<IpAddr>,
+    /// Engine-layer SSRF guard policy.
+    pub ssrf_policy: SsrfPolicy,
+    /// Whether the user-initiated starting URL pointed at a local/LAN host.
+    pub origin_is_private: bool,
 }
 
 fn proxy_url(
@@ -81,19 +86,27 @@ pub(crate) fn build_client(spec: &ClientSpec) -> Result<reqwest::Client, EngineE
         HttpPreference::Http1Only => vec![b"http/1.1".to_vec()],
         _ => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
     };
+    let ssrf_policy = spec.ssrf_policy;
+    let origin_is_private = spec.origin_is_private;
     let mut b = reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
+        .dns_resolver(Arc::new(SsrfGuardResolver::new(
+            ssrf_policy,
+            origin_is_private,
+        )))
         .connect_timeout(spec.connect_timeout)
         .read_timeout(spec.read_timeout)
         .pool_max_idle_per_host(spec.pool_max_idle.max(1))
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_nodelay(true)
         .tcp_keepalive(Duration::from_secs(30))
-        .redirect(Policy::custom(|attempt| {
+        .redirect(Policy::custom(move |attempt| {
             if attempt.previous().len() >= MAX_REDIRECTS {
                 attempt.error("too many redirects")
             } else if !matches!(attempt.url().scheme(), "http" | "https") {
                 attempt.error("redirect to unsupported URL scheme")
+            } else if let Err(msg) = check_url(attempt.url(), ssrf_policy, origin_is_private) {
+                attempt.error(msg)
             } else {
                 attempt.follow()
             }
@@ -204,6 +217,8 @@ mod tests {
                     tls: tls.clone(),
                     pool_max_idle: 1,
                     local_address: None,
+                    ssrf_policy: SsrfPolicy::default(),
+                    origin_is_private: false,
                 };
                 build_client(&spec).unwrap();
             }
@@ -218,6 +233,8 @@ mod tests {
             tls,
             pool_max_idle: 1,
             local_address: Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            ssrf_policy: SsrfPolicy::default(),
+            origin_is_private: true,
         };
         build_client(&bound_spec).unwrap();
     }

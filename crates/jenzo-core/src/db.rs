@@ -39,7 +39,13 @@ impl Db {
                         backup = %backup.display(),
                         "restoring database from latest verified backup"
                     );
-                    let _ = std::fs::copy(&backup, path);
+                    if let Err(copy_err) = std::fs::copy(&backup, path) {
+                        tracing::error!(
+                            backup = %backup.display(),
+                            error = %copy_err,
+                            "failed to restore database from backup; starting with fresh database"
+                        );
+                    }
                 }
                 let mut db = Self::open_checked(path)?;
                 db.recovered_from_corruption = true;
@@ -530,11 +536,22 @@ fn verify_quick_check(conn: &Connection) -> DbResult<()> {
 fn quarantine_corrupt_db(path: &Path) {
     let stamp = chrono::Utc::now().timestamp_millis();
     let quarantine = path.with_extension(format!("db.corrupt-{stamp}"));
-    let _ = std::fs::rename(path, &quarantine);
+    if let Err(e) = std::fs::rename(path, &quarantine) {
+        tracing::warn!(
+            path = %path.display(),
+            error = %e,
+            "could not rename corrupt database to quarantine"
+        );
+    }
     for suffix in ["-wal", "-shm"] {
-        let mut s = path.as_os_str().to_owned();
-        s.push(suffix);
-        let _ = std::fs::remove_file(PathBuf::from(s));
+        let mut src = path.as_os_str().to_owned();
+        src.push(suffix);
+        let src_path = PathBuf::from(src);
+        if src_path.exists() {
+            let mut dst = quarantine.as_os_str().to_owned();
+            dst.push(suffix);
+            let _ = std::fs::rename(&src_path, PathBuf::from(dst));
+        }
     }
 }
 

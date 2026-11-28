@@ -331,6 +331,7 @@ pub(crate) fn request_json(n: &NewItem, _settings: &Settings) -> serde_json::Val
         return serde_json::json!({"url": n.url});
     };
     let mut req = DownloadRequest::new(url, n.save_dir.clone().unwrap_or_default());
+    req.ssrf_policy = n.ssrf_policy;
     req.mirrors = n
         .mirrors
         .iter()

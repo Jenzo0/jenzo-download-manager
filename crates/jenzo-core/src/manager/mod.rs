@@ -557,10 +557,19 @@ impl Core {
     pub async fn poll_rss_feeds_now(&self) -> usize {
         let automation = self.settings().automation;
         let feeds = automation.rss_feeds;
-        let allow_private = automation.allow_private_webhooks;
+        let allow_private = automation.allow_private_rss;
+        let ssrf_policy = if allow_private {
+            jenzo_engine::SsrfPolicy::AllowAll
+        } else {
+            jenzo_engine::SsrfPolicy::StrictPublic
+        };
         let mut total_queued = 0usize;
         let Ok(client) = reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
+            .dns_resolver(std::sync::Arc::new(jenzo_engine::SsrfGuardResolver::new(
+                ssrf_policy,
+                false,
+            )))
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= 5 {
                     attempt.error("too many redirects")
@@ -659,6 +668,7 @@ impl Core {
                                                         "RSS ({}): {}",
                                                         rule.name, e.title
                                                     ),
+                                                    ssrf_policy,
                                                     ..NewItem::default()
                                                 });
                                             } else {

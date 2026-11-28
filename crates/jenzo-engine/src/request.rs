@@ -16,7 +16,10 @@ fn is_sensitive_header(name: &str) -> bool {
             | "cookie"
             | "set-cookie"
             | "x-api-key"
+            | "api-key"
             | "x-auth-token"
+            | "x-access-token"
+            | "x-session-token"
     )
 }
 
@@ -355,6 +358,9 @@ pub struct DownloadRequest {
     /// routing table). Note: OS routing policies and VPNs still determine outbound route selection.
     #[serde(default)]
     pub local_address: Option<IpAddr>,
+    /// Engine-layer SSRF protection policy enforced on initial URLs, redirects, and DNS resolution.
+    #[serde(default)]
+    pub ssrf_policy: crate::ssrf::SsrfPolicy,
 }
 
 impl fmt::Debug for DownloadRequest {
@@ -380,6 +386,7 @@ impl fmt::Debug for DownloadRequest {
             .field("expect_file", &self.expect_file)
             .field("window", &self.window)
             .field("local_address", &self.local_address)
+            .field("ssrf_policy", &self.ssrf_policy)
             .finish()
     }
 }
@@ -412,6 +419,7 @@ impl DownloadRequest {
             expect_file: false,
             window: None,
             local_address: None,
+            ssrf_policy: crate::ssrf::SsrfPolicy::default(),
         }
     }
 }
@@ -485,6 +493,9 @@ pub struct MediaRequest {
     /// Override of [`crate::EngineConfig::max_retries`].
     #[serde(default)]
     pub max_retries: Option<u32>,
+    /// Engine-layer SSRF protection policy enforced on manifests, segments, AES-128 keys, and DNS.
+    #[serde(default)]
+    pub ssrf_policy: crate::ssrf::SsrfPolicy,
 }
 
 fn default_true() -> bool {
@@ -507,6 +518,7 @@ impl fmt::Debug for MediaRequest {
             .field("remux", &self.remux)
             .field("speed_limit", &self.speed_limit)
             .field("max_retries", &self.max_retries)
+            .field("ssrf_policy", &self.ssrf_policy)
             .finish()
     }
 }
@@ -532,6 +544,7 @@ impl MediaRequest {
             remux: true,
             speed_limit: 0,
             max_retries: None,
+            ssrf_policy: crate::ssrf::SsrfPolicy::default(),
         }
     }
 }

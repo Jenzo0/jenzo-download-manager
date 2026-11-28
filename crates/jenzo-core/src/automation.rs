@@ -92,6 +92,8 @@ pub struct AutomationSettings {
     pub default_webhook_url: String,
     /// Security guard: keep `false` unless intentionally calling a local/LAN webhook receiver.
     pub allow_private_webhooks: bool,
+    /// Security guard: keep `false` unless intentionally polling a private/LAN RSS feed.
+    pub allow_private_rss: bool,
 }
 
 /// Inputs tested against [`AutomationRule`]s when a download is added.

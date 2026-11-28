@@ -71,6 +71,8 @@ pub async fn fetch_small(
     req: &DownloadRequest,
     max: usize,
 ) -> Result<SmallResponse, EngineError> {
+    let origin_is_private = crate::ssrf::url_host_is_private(&req.url);
+    crate::ssrf::check_url_engine(&req.url, req.ssrf_policy, origin_is_private)?;
     let spec = ClientSpec {
         proxy: req
             .proxy
@@ -89,6 +91,8 @@ pub async fn fetch_small(
         })?,
         pool_max_idle: 1,
         local_address: req.local_address.or(cfg.local_address),
+        ssrf_policy: req.ssrf_policy,
+        origin_is_private,
     };
     let client = build_client(&spec)?;
     let headers = base_headers(&req.headers, req.cookies.as_deref(), req.referer.as_deref())?;

@@ -8,9 +8,11 @@
 //!   `/usr/bin/security -i` over stdin, Linux Secret Service via `secret-tool` over stdin),
 //!   cached in memory for lock-free runtime speed.
 //! * Portable mode (`portable.txt` next to the executable): long-lived settings secrets are
-//!   encrypted with Windows DPAPI (`CryptProtectData`) into `<data_dir>/vault.dpapi` (or an
-//!   owner-only `0600` vault on Unix) while per-item cookies/auth remain strictly in session
-//!   memory so no session secrets are left behind on a host computer or flash drive.
+//!   encrypted with Windows DPAPI (`CryptProtectData`) into `<data_dir>/vault.dpapi` on Windows,
+//!   or with `JDMV1` authenticated encryption (BLAKE3 keyed XOF stream + Encrypt-then-MAC) backed
+//!   by an OS-keyring 256-bit key (falling back with an explicit diagnostic warning to a
+//!   machine-scoped key + `0600` permissions on headless hosts) on macOS/Linux, while per-item
+//!   cookies/auth remain strictly in session memory so no session secrets are left behind.
 //! * Ephemeral mode (automated tests / headless CI): strictly in-memory, never touching the
 //!   developer's real OS keychain.
 
@@ -18,6 +20,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Masked sentinel returned to the WebView when a secret is stored in the vault.
 /// If the UI sends this value back unchanged in a settings patch, the stored secret is kept.
@@ -292,6 +295,8 @@ pub struct SecretStore {
     cache: Mutex<HashMap<String, String>>,
     /// Keys that are known to be absent in the OS backend (avoids repeated OS probes).
     known_missing: Mutex<std::collections::HashSet<String>>,
+    /// True when a non-Windows portable vault had to fall back from OS keyring to machine-scoped key.
+    portable_machine_fallback: AtomicBool,
 }
 
 impl SecretStore {
@@ -301,12 +306,13 @@ impl SecretStore {
             backend: Backend::Ephemeral,
             cache: Mutex::new(HashMap::new()),
             known_missing: Mutex::new(Default::default()),
+            portable_machine_fallback: AtomicBool::new(false),
         }
     }
 
     /// Chooses the appropriate backend for `data_dir`.
     /// * When `ephemeral` is true (or `JENZO_EPHEMERAL_SECRETS=1`), uses in-memory storage.
-    /// * When Portable mode is active (`portable.txt` next to exe), uses the Portable DPAPI vault.
+    /// * When Portable mode is active (`portable.txt` next to exe), uses the Portable encrypted vault.
     /// * Otherwise uses the OS Credential Manager / Keychain / Secret Service scoped to `data_dir`.
     pub fn open(data_dir: &Path, ephemeral: bool) -> Self {
         if ephemeral
@@ -323,6 +329,7 @@ impl SecretStore {
                 },
                 cache: Mutex::new(HashMap::new()),
                 known_missing: Mutex::new(Default::default()),
+                portable_machine_fallback: AtomicBool::new(false),
             };
             store.load_portable_vault(&vault_file);
             return store;
@@ -333,6 +340,7 @@ impl SecretStore {
             backend: Backend::OsKeyring { scope },
             cache: Mutex::new(HashMap::new()),
             known_missing: Mutex::new(Default::default()),
+            portable_machine_fallback: AtomicBool::new(false),
         }
     }
 
@@ -343,8 +351,10 @@ impl SecretStore {
             Backend::Portable { .. } => {
                 if cfg!(windows) {
                     "portable-dpapi"
+                } else if self.portable_machine_fallback.load(Ordering::Relaxed) {
+                    "portable-machine-fallback (warning: OS keyring unavailable)"
                 } else {
-                    "portable-encrypted"
+                    "portable-keyring-encrypted"
                 }
             }
             Backend::OsKeyring { .. } => {
@@ -489,6 +499,14 @@ impl SecretStore {
         let Ok(raw) = std::fs::read(vault_file) else {
             return;
         };
+        let was_legacy_plaintext = !cfg!(windows) && raw.first() == Some(&b'{');
+        #[cfg(not(windows))]
+        if raw.starts_with(PORTABLE_V1_MAGIC)
+            && raw.get(PORTABLE_V1_MAGIC.len()) == Some(&PORTABLE_MODE_MACHINE)
+        {
+            self.portable_machine_fallback
+                .store(true, Ordering::Relaxed);
+        }
         let plain = match portable_unprotect(&raw, vault_file) {
             Ok(p) => p,
             Err(e) => {
@@ -497,11 +515,21 @@ impl SecretStore {
             }
         };
         if let Ok(map) = serde_json::from_slice::<HashMap<String, String>>(&plain) {
-            let mut cache = self.cache.lock();
-            for (k, v) in map {
-                if !v.is_empty() {
-                    cache.insert(k, v);
+            let mut loaded_any = false;
+            {
+                let mut cache = self.cache.lock();
+                for (k, v) in map {
+                    if !v.is_empty() {
+                        cache.insert(k, v);
+                        loaded_any = true;
+                    }
                 }
+            }
+            // Immediately re-encrypt legacy plaintext portable vaults on first startup so
+            // cleartext secrets are never left sitting on disk waiting for the next edit.
+            if was_legacy_plaintext && loaded_any {
+                tracing::info!("migrating legacy plaintext portable vault to encrypted JDMV1");
+                self.save_portable_vault(vault_file);
             }
         }
     }
@@ -528,6 +556,13 @@ impl SecretStore {
                 return;
             }
         };
+        #[cfg(not(windows))]
+        {
+            let used_fallback = protected.starts_with(PORTABLE_V1_MAGIC)
+                && protected.get(PORTABLE_V1_MAGIC.len()) == Some(&PORTABLE_MODE_MACHINE);
+            self.portable_machine_fallback
+                .store(used_fallback, Ordering::Relaxed);
+        }
         if let Err(e) = write_private_file(vault_file, &protected) {
             tracing::warn!("could not save portable secret vault: {e}");
         }

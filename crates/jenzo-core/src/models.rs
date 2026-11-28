@@ -140,19 +140,14 @@ impl OllamaRef {
                 (*name).to_string(),
             ),
             [reg, ns, name] => {
-                if !reg.contains('.') && !reg.contains("localhost") {
+                if !reg.contains('.') {
                     return Err(anyhow!("Invalid Ollama registry host: {reg}"));
                 }
-                let scheme = if reg.starts_with("127.0.0.1") || reg.starts_with("localhost") {
-                    "http"
-                } else {
-                    "https"
-                };
-                (
-                    format!("{scheme}://{reg}"),
-                    (*ns).to_string(),
-                    (*name).to_string(),
-                )
+                let candidate = format!("https://{reg}");
+                crate::automation::validate_public_download_url(&candidate, false).map_err(
+                    |e| anyhow!("Ollama registry host blocked by SSRF guard ({reg}): {e}"),
+                )?;
+                (candidate, (*ns).to_string(), (*name).to_string())
             }
             _ => return Err(anyhow!("Invalid Ollama model reference: {input}")),
         };
@@ -260,9 +255,31 @@ fn is_model_filename(name: &str) -> bool {
         || lower.ends_with(".mlmodel")
 }
 
-fn http_client() -> Result<reqwest::Client> {
+fn http_client(allow_private: bool) -> Result<reqwest::Client> {
+    let policy = if allow_private {
+        jenzo_engine::SsrfPolicy::AllowAll
+    } else {
+        jenzo_engine::SsrfPolicy::StrictPublic
+    };
     reqwest::Client::builder()
         .timeout(API_TIMEOUT)
+        .dns_resolver(std::sync::Arc::new(jenzo_engine::SsrfGuardResolver::new(
+            policy, false,
+        )))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.error("too many redirects")
+            } else if crate::automation::validate_public_download_url(
+                attempt.url().as_str(),
+                allow_private,
+            )
+            .is_err()
+            {
+                attempt.error("Model registry redirect blocked by SSRF guard")
+            } else {
+                attempt.follow()
+            }
+        }))
         .user_agent(format!("Jenzo/{}", crate::APP_VERSION))
         .build()
         .map_err(Into::into)
@@ -307,15 +324,17 @@ pub async fn inspect_ollama(
     registry_override: Option<&str>,
 ) -> Result<ModelInspection> {
     let parsed = OllamaRef::parse(model_ref)?;
+    let allow_private = cfg!(test) && registry_override.is_some();
     let base = registry_override
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.trim_end_matches('/').to_string())
         .unwrap_or_else(|| parsed.registry.clone());
+    crate::automation::validate_public_download_url(&base, allow_private)?;
     let manifest_url = format!(
         "{base}/v2/{}/{}/manifests/{}",
         parsed.namespace, parsed.name, parsed.tag
     );
-    let client = http_client()?;
+    let client = http_client(allow_private)?;
     let resp = client
         .get(&manifest_url)
         .header(
@@ -442,7 +461,8 @@ pub async fn inspect_github_release(
             parsed.owner, parsed.repo
         ),
     };
-    let client = http_client()?;
+    let allow_private = cfg!(test) && api_base_override.is_some();
+    let client = http_client(allow_private)?;
     let resp = client
         .get(&url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
@@ -779,7 +799,7 @@ impl Core {
             .assets
             .into_iter()
             .filter_map(|a| {
-                let u = Url::parse(&a.url).ok()?;
+                let u = crate::automation::validate_public_download_url(&a.url, false).ok()?;
                 if !matches!(u.scheme(), "http" | "https") {
                     return None;
                 }
@@ -790,6 +810,7 @@ impl Core {
                     size: a.size,
                     checksum: a.checksum,
                     description: format!("{:?} {}/{} ({})", req.provider, req.id, req.tag, a.role),
+                    ssrf_policy: jenzo_engine::SsrfPolicy::StrictPublic,
                     ..NewItem::default()
                 })
             })
@@ -823,6 +844,11 @@ mod tests {
         assert_eq!(o2.name, "deepseek-r1");
         assert_eq!(o2.tag, "14b");
         assert!(OllamaRef::parse("../evil:latest").is_err());
+        // Private/loopback/metadata custom Ollama registries must be rejected by SSRF guard.
+        assert!(OllamaRef::parse("127.0.0.1:5000/ns/model:latest").is_err());
+        assert!(OllamaRef::parse("localhost:11434/ns/model:latest").is_err());
+        assert!(OllamaRef::parse("169.254.169.254/ns/model:latest").is_err());
+        assert!(OllamaRef::parse("192.168.1.10/ns/model:latest").is_err());
 
         let g1 = GitHubReleaseRef::parse("ggerganov/llama.cpp@b4000").unwrap();
         assert_eq!(g1.owner, "ggerganov");

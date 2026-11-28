@@ -139,6 +139,12 @@ pub async fn list_variants(
     cfg: &EngineConfig,
     probe: &VariantProbeRequest,
 ) -> Result<Vec<VariantInfo>, EngineError> {
+    let origin_is_private = crate::ssrf::url_host_is_private(&probe.url);
+    crate::ssrf::check_url_engine(
+        &probe.url,
+        crate::ssrf::SsrfPolicy::NoCrossOriginToPrivate,
+        origin_is_private,
+    )?;
     let spec = ClientSpec {
         proxy: probe
             .proxy
@@ -157,6 +163,8 @@ pub async fn list_variants(
         })?,
         pool_max_idle: 1,
         local_address: cfg.local_address,
+        ssrf_policy: crate::ssrf::SsrfPolicy::NoCrossOriginToPrivate,
+        origin_is_private,
     };
     let client = build_client(&spec)?;
     let headers = base_headers(
@@ -369,10 +377,13 @@ struct Fetch {
     read_timeout: Duration,
     max_retries: u32,
     job: Arc<JobShared>,
+    ssrf_policy: crate::ssrf::SsrfPolicy,
+    origin_is_private: bool,
 }
 
 impl Fetch {
     async fn key(&self, uri: &Url) -> Result<[u8; 16], EngineError> {
+        crate::ssrf::check_url_engine(uri, self.ssrf_policy, self.origin_is_private)?;
         let mut keys = self.keys.lock().await;
         if let Some(k) = keys.get(uri) {
             return Ok(*k);
@@ -402,6 +413,10 @@ impl Fetch {
 
     /// Downloads one segment into memory (rate limited), decrypting if needed.
     async fn download(&self, seg: &MediaSegment) -> Result<Vec<u8>, EngineError> {
+        crate::ssrf::check_url_engine(&seg.url, self.ssrf_policy, self.origin_is_private)?;
+        if let Some(ref k) = seg.key {
+            crate::ssrf::check_url_engine(&k.uri, self.ssrf_policy, self.origin_is_private)?;
+        }
         let mut rb = self
             .client
             .get(seg.url.clone())
@@ -656,6 +671,8 @@ async fn run_inner(
 ) -> MediaResult {
     let cfg = engine.config();
     let fail = |e: EngineError| Box::new((e, None));
+    let origin_is_private = crate::ssrf::url_host_is_private(&req.url);
+    crate::ssrf::check_url_engine(&req.url, req.ssrf_policy, origin_is_private).map_err(fail)?;
     let connections = engine.connections(req.connections);
     let spec = ClientSpec {
         proxy: req
@@ -673,6 +690,8 @@ async fn run_inner(
         tls: engine.tls().map_err(fail)?,
         pool_max_idle: connections,
         local_address: cfg.local_address,
+        ssrf_policy: req.ssrf_policy,
+        origin_is_private,
     };
     let client = build_client(&spec).map_err(fail)?;
     let headers =
@@ -817,6 +836,8 @@ async fn run_inner(
         read_timeout: cfg.read_timeout,
         max_retries: req.max_retries.unwrap_or(cfg.max_retries),
         job: job.clone(),
+        ssrf_policy: req.ssrf_policy,
+        origin_is_private,
     });
     let stop = job.stop.child_token();
     let mut workers = tokio::task::JoinSet::new();

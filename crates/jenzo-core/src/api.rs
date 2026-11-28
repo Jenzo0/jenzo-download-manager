@@ -636,6 +636,11 @@ async fn add_download(
             mirrors.push(u.to_string());
         }
     }
+    let ssrf_policy = if allow_private {
+        jenzo_engine::SsrfPolicy::AllowAll
+    } else {
+        jenzo_engine::SsrfPolicy::StrictPublic
+    };
     let item = NewItem {
         url: trimmed.to_string(),
         file_name: body.file_name,
@@ -643,6 +648,7 @@ async fn add_download(
         checksum: body.checksum,
         description: body.description.unwrap_or_default(),
         mirrors,
+        ssrf_policy,
         ..NewItem::default()
     };
     let added = state

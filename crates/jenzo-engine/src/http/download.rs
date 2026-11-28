@@ -48,6 +48,17 @@ pub(crate) fn build_ctx(
     url: Url,
     final_url: Option<Url>,
 ) -> Result<Arc<HttpCtx>, EngineError> {
+    let origin_is_private = crate::ssrf::url_host_is_private(&url);
+    crate::ssrf::check_url_engine(&url, req.ssrf_policy, origin_is_private)?;
+    if let Some(ref fu) = final_url {
+        crate::ssrf::check_url_engine(fu, req.ssrf_policy, origin_is_private)?;
+    }
+    let safe_mirrors: Vec<Url> = req
+        .mirrors
+        .iter()
+        .filter(|m| crate::ssrf::check_url(m, req.ssrf_policy, origin_is_private).is_ok())
+        .cloned()
+        .collect();
     let cfg = engine.config();
     let spec = ClientSpec {
         proxy: req
@@ -65,6 +76,8 @@ pub(crate) fn build_ctx(
         tls: engine.tls()?,
         pool_max_idle: 1,
         local_address: req.local_address.or(cfg.local_address),
+        ssrf_policy: req.ssrf_policy,
+        origin_is_private,
     };
     Ok(Arc::new(HttpCtx {
         spec,
@@ -72,7 +85,7 @@ pub(crate) fn build_ctx(
         body: req.body.clone(),
         headers: base_headers(&req.headers, req.cookies.as_deref(), req.referer.as_deref())?,
         auth: AuthState::new(req.auth.clone()),
-        sources: Sources::new(url, final_url, &req.mirrors),
+        sources: Sources::new(url, final_url, &safe_mirrors),
         validators: Default::default(),
         probed: Default::default(),
         expect_file: req.expect_file,
@@ -139,6 +152,7 @@ async fn check_url(
     ),
     EngineError,
 > {
+    crate::ssrf::check_url_engine(url, ctx.spec.ssrf_policy, ctx.spec.origin_is_private)?;
     let mut f = HttpFetcher::new(ctx.clone(), u32::MAX);
     let t0 = Instant::now();
     let resp = f
