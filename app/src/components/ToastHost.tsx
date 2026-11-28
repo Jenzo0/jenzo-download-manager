@@ -9,7 +9,7 @@ export function ToastHost() {
   const toasts = useUi((s) => s.toasts);
   const dismiss = useUi((s) => s.dismissToast);
   return (
-    <div className="toast-stack" aria-live="polite">
+    <div className="toast-stack" role="region" aria-label={t("Notifications")} aria-live="polite">
       <AnimatePresence initial={false}>
         {toasts.map((item) => (
           <motion.div
@@ -17,6 +17,7 @@ export function ToastHost() {
             layout
             className={`toast glass-strong blur-md toast--${item.kind}`}
             role={item.kind === "error" ? "alert" : "status"}
+            aria-atomic="true"
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, x: 24, transition: { duration: 0.16 } }}

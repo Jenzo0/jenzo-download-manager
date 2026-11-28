@@ -127,60 +127,6 @@
 .whatsnew__icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: rgb(var(--accent-rgb) / 0.12); color: var(--accent); }
 .about h2 { font-size: 26px; letter-spacing: -0.03em; margin-top: 8px; }
 .about .lead { max-width: 440px; }
-.about__support {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  width: min(100%, 420px);
-  margin: 10px 0 8px;
-  padding: 18px 20px;
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgb(var(--accent-rgb) / 0.12) 0%, var(--surface-raised) 100%);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.14),
-    inset 0 0 0 1px rgb(var(--accent-rgb) / 0.32),
-    0 10px 28px -10px rgb(0 0 0 / 0.45);
-}
-.about__support-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--accent);
-}
-.about__support-sub {
-  font-size: 12px;
-  color: var(--text-secondary);
-  max-width: 340px;
-  line-height: 1.45;
-}
-.about__qr-wrap {
-  display: inline-block;
-  padding: 8px;
-  border-radius: 14px;
-  background: #ffffff;
-  box-shadow: 0 6px 20px -4px rgb(0 0 0 / 0.4), 0 0 0 2px rgb(var(--accent-rgb) / 0.35);
-  transition: transform var(--dur-base) var(--ease-spring), box-shadow var(--dur-base);
-}
-.about__qr-wrap:hover {
-  transform: scale(1.03);
-  box-shadow: 0 8px 26px -4px rgb(var(--accent-rgb) / 0.55), 0 0 0 2px var(--accent);
-}
-.about__qr {
-  display: block;
-  width: 210px;
-  height: auto;
-  border-radius: 10px;
-}
-.about__support-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: 2px;
-}
 
 /* ---- scheduler ------------------------------------------------------------------- */
 .sched { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); }

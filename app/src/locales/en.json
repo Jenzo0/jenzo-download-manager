@@ -117,8 +117,5 @@
   "Window & dialog transparency": "Window & dialog transparency",
   "Enable translucent glass on the main window and pop-up dialogs (such as Download Complete)": "Enable translucent glass on the main window and pop-up dialogs (such as Download Complete)",
   "Transparency level": "Transparency level",
-  "0% = solid opaque background · 100% = ultra-clear glass": "0% = solid opaque background · 100% = ultra-clear glass",
-  "Support the Developer (InstaPay)": "Support the Developer (InstaPay)",
-  "Scan the QR code with InstaPay or click the link below to support Jenzo directly.": "Scan the QR code with InstaPay or click the link below to support Jenzo directly.",
-  "Support via InstaPay": "Support via InstaPay"
+  "0% = solid opaque background · 100% = ultra-clear glass": "0% = solid opaque background · 100% = ultra-clear glass"
 }

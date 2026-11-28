@@ -41,9 +41,11 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
     if (inTauri) {
       const core = await import("@tauri-apps/api/core");
       invokeImpl = core.invoke as InvokeFn;
-    } else {
+    } else if (import.meta.env.DEV) {
       const mock = await import("./mock");
       invokeImpl = mock.invoke as InvokeFn;
+    } else {
+      throw new Error("JDM desktop backend is unavailable outside Tauri.");
     }
   }
   return invokeImpl<T>(cmd, args);
@@ -55,8 +57,11 @@ export async function onCoreEvent(handler: (e: CoreEvent) => void): Promise<() =
     const { listen } = await import("@tauri-apps/api/event");
     return listen<CoreEvent>("core", (e) => handler(e.payload));
   }
-  const mock = await import("./mock");
-  return mock.subscribe(handler);
+  if (import.meta.env.DEV) {
+    const mock = await import("./mock");
+    return mock.subscribe(handler);
+  }
+  return () => {};
 }
 
 /** Subscribe to a named app event emitted by the shell (e.g. `update-progress`). */
@@ -65,8 +70,11 @@ export async function onAppEvent<T>(name: string, handler: (payload: T) => void)
     const { listen } = await import("@tauri-apps/api/event");
     return listen<T>(name, (e) => handler(e.payload));
   }
-  const mock = await import("./mock");
-  return mock.subscribeApp(name, handler as (p: unknown) => void);
+  if (import.meta.env.DEV) {
+    const mock = await import("./mock");
+    return mock.subscribeApp(name, handler as (p: unknown) => void);
+  }
+  return () => {};
 }
 
 export interface CaptureDecision {

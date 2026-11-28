@@ -30,9 +30,8 @@
    -------------------------------------------------------------------------- */
 :root {
   /* ---- Typography ------------------------------------------------------ */
-  --font-sans: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI",
-    system-ui, -apple-system, "Helvetica Neue", Arial, "Microsoft YaHei UI", "Microsoft YaHei",
-    "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-sans: "Inter Variable", "Inter", "Noto Sans Arabic Variable", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono",
     ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 

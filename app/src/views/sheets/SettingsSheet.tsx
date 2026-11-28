@@ -1400,8 +1400,6 @@ function Shortcuts() {
   );
 }
 
-const INSTAPAY_URL = "https://ipn.eg/S/jenzo2/instapay/0t6Gvj";
-
 function About() {
   const version = useApp((st) => st.version);
   return (
@@ -1421,49 +1419,10 @@ function About() {
       </div>
       <p className="lead">{t("One beam, many rays. A fast multi-connection download manager with browser integration, video downloading, queues, a scheduler and a site grabber.")}</p>
 
-      <div className="about__support">
-        <div className="about__support-head">
-          <Icon name="star" size={16} />
-          <span>{t("Support the Developer (InstaPay)")}</span>
-        </div>
-        <p className="about__support-sub">
-          {t("Scan the QR code with InstaPay or click the link below to support Jenzo directly.")}
-        </p>
-        <a
-          href={INSTAPAY_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="about__qr-wrap"
-          onClick={(e) => {
-            e.preventDefault();
-            void openUrl(INSTAPAY_URL);
-          }}
-        >
-          <img src="/instapay-qr.jpg" alt="InstaPay QR - jenzo2@instapay" className="about__qr" />
-        </a>
-        <div className="about__support-actions">
-          <button type="button" className="btn btn--primary" onClick={() => void openUrl(INSTAPAY_URL)}>
-            <Icon name="external" size={14} /> {t("Support via InstaPay")}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={async () => {
-              if (await copyText(INSTAPAY_URL)) toast(t("Link copied"), { kind: "success", ms: 2000 });
-            }}
-          >
-            <Icon name="copy" size={14} /> {t("Copy link")}
-          </button>
-        </div>
-        <button type="button" className="linkbtn mono t-small" onClick={() => void openUrl(INSTAPAY_URL)}>
-          {INSTAPAY_URL}
-        </button>
-      </div>
-
       <button type="button" className="linkbtn about__star" onClick={() => void openUrl(REPO_URL)}>
         {t("JDM is open source. Star it on GitHub")}
       </button>
-      <p className="t-small text-tertiary">{t("Inter and JetBrains Mono are used under the SIL Open Font License. yt-dlp, ffmpeg and librqbit are separate projects under their own licenses.")}</p>
+      <p className="t-small text-tertiary">{t("Inter, Noto Sans Arabic and JetBrains Mono are used under the SIL Open Font License. yt-dlp, ffmpeg and librqbit are separate projects under their own licenses.")}</p>
     </div>
   );
 }
