@@ -9,8 +9,12 @@ import { useApp } from "../lib/store";
 import { toast } from "../lib/ui";
 import { scheduleUpdateChecks, windowEnv } from "../lib/update-schedule";
 
-const SITE = "https://jenzo.dev/#download";
 const RELEASES = `${REPO_URL}/releases`;
+
+export function releaseTagUrl(version: string): string {
+  const clean = version.trim().replace(/^v/i, "");
+  return `${RELEASES}/tag/v${clean}`;
+}
 
 interface UpdateState {
   info: UpdateInfo | null;
@@ -20,7 +24,7 @@ interface UpdateState {
   progress: number;
 }
 
-const useUpdate = create<UpdateState>(() => ({ info: null, later: null, phase: "idle", progress: 0 }));
+export const useUpdate = create<UpdateState>(() => ({ info: null, later: null, phase: "idle", progress: 0 }));
 
 // "Later" lasts until Jenzo quits, also when the main window is created again after a while in
 // the tray (it is closed there to free memory), so it is kept with this run's id.
@@ -81,6 +85,71 @@ async function install() {
   }
 }
 
+export interface UpdateBannerContentProps {
+  info: UpdateInfo;
+  phase: UpdateState["phase"];
+  progress: number;
+  onInstall?: () => void;
+  onOpenUrl?: (url: string) => void;
+  onPostpone?: (version: string) => void;
+}
+
+export function UpdateBannerContent({
+  info,
+  phase,
+  progress,
+  onInstall = () => void install(),
+  onOpenUrl = (url) => void openUrl(url),
+  onPostpone = postpone,
+}: UpdateBannerContentProps) {
+  const busy = phase !== "idle";
+  const tagUrl = releaseTagUrl(info.version);
+  return (
+    <div className="cbanner__inner ubanner">
+      <span className="cbanner__icon">
+        <Icon name="download" size={16} />
+      </span>
+      <span className="cbanner__txt">
+        {busy ? (
+          <>
+            <b>
+              {phase === "installing"
+                ? t("Installing JDM {version}…", { version: info.version })
+                : t("Downloading JDM {version}… {percent}%", { version: info.version, percent: Math.round(progress * 100) })}
+            </b>{" "}
+            {t("JDM restarts by itself and your downloads continue.")}
+            <span className="ubanner__bar">
+              <span style={{ width: `${Math.max(4, progress * 100)}%` }} />
+            </span>
+          </>
+        ) : (
+          <>
+            <b>{t("JDM {version} is ready.", { version: info.version })}</b> {t("You have {version}.", { version: info.current })}{" "}
+            <button type="button" className="link-btn" onClick={() => onOpenUrl(tagUrl)}>
+              {t("What’s new")}
+            </button>
+          </>
+        )}
+      </span>
+      {!busy &&
+        (info.canInstall ? (
+          <button type="button" className="btn btn--primary btn--sm" onClick={onInstall}>
+            {t("Restart & update")}
+          </button>
+        ) : (
+          <button type="button" className="btn btn--primary btn--sm" onClick={() => onOpenUrl(tagUrl)}>
+            {t("Get the update")}
+          </button>
+        ))}
+      {!busy && (
+        <button type="button" className="tb-btn" aria-label={t("Remind me later")} data-tip={t("Later")} onClick={() => onPostpone(info.version)}>
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** "JDM x.y.z is ready — Restart & update" bar above the download list. */
 export function UpdateBanner() {
   const enabled = useApp((s) => s.settings?.general.checkUpdates ?? true);
@@ -93,54 +162,12 @@ export function UpdateBanner() {
   }, [enabled]);
 
   const show = !!info && later !== info.version;
-  const busy = phase !== "idle";
   return (
     <div className="cbanner-slot">
       <AnimatePresence initial={false}>
         {show && info && (
           <motion.div className="cbanner" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}>
-            <div className="cbanner__inner ubanner">
-              <span className="cbanner__icon">
-                <Icon name="download" size={16} />
-              </span>
-              <span className="cbanner__txt">
-                {busy ? (
-                  <>
-                    <b>
-                      {phase === "installing"
-                        ? t("Installing JDM {version}…", { version: info.version })
-                        : t("Downloading JDM {version}… {percent}%", { version: info.version, percent: Math.round(progress * 100) })}
-                    </b>{" "}
-                    {t("JDM restarts by itself and your downloads continue.")}
-                    <span className="ubanner__bar">
-                      <span style={{ width: `${Math.max(4, progress * 100)}%` }} />
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <b>{t("JDM {version} is ready.", { version: info.version })}</b> {t("You have {version}.", { version: info.current })}{" "}
-                    <button type="button" className="link-btn" onClick={() => void openUrl(`${RELEASES}/tag/v${info.version}`)}>
-                      {t("What’s new")}
-                    </button>
-                  </>
-                )}
-              </span>
-              {!busy &&
-                (info.canInstall ? (
-                  <button type="button" className="btn btn--primary btn--sm" onClick={() => void install()}>
-                    {t("Restart & update")}
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn--primary btn--sm" onClick={() => void openUrl(SITE)}>
-                    {t("Get the update")}
-                  </button>
-                ))}
-              {!busy && (
-                <button type="button" className="tb-btn" aria-label={t("Remind me later")} data-tip={t("Later")} onClick={() => postpone(info.version)}>
-                  <Icon name="close" size={14} />
-                </button>
-              )}
-            </div>
+            <UpdateBannerContent info={info} phase={phase} progress={progress} />
           </motion.div>
         )}
       </AnimatePresence>

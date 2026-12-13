@@ -1,17 +1,64 @@
-# Release & Rollback Strategy (`v1.0.0`)
+# Release & Rollback Strategy (`v1.0.2+`)
 
 ## Release Policy
-- Every release is tagged cleanly as an immutable semantic version (`v1.0.0`, `v1.0.1`, ...).
-- Published release assets in GitHub Releases are never silently overwritten; `.github/workflows/release.yml` enforces an immutability guard (`ALLOW_OVERWRITE=true` required for intentional rebuilds of unpublished drafts).
-- If a regression is found after publication, bump the patch version (`v1.0.0` → `v1.0.1`) and publish a new release with updated `SHA256SUMS.txt`.
+- Every release is tagged cleanly as an immutable semantic version (`v1.0.0`, `v1.0.1`, `v1.0.2`, ...).
+- Published release assets in GitHub Releases are never silently overwritten; `.github/workflows/release.yml` checks `isDraft == false` and aborts if an asset with the same filename already exists on a published tag.
+- If a regression is found after publication, bump the patch version (`v1.0.2` → `v1.0.3`) and publish a new release with updated `SHA256SUMS.txt` and `latest.json`.
 
 ## Verification Gates Before Tagging
-1. `cargo fmt --all -- --check`
-2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. `cargo test --workspace --exclude jenzo-app`
-4. `npm run typecheck && npm test && npm run build && npm audit --omit=dev --audit-level=high` in both `source/app` and `source/extension`
-5. Smoke test desktop executable (`jenzo.exe`), native host (`jenzo-native-host.exe`), and CLI/MCP (`jdm.exe --version`, `jdm.exe mcp`).
+1. `python -m unittest scripts/test_make_latest_json.py`
+2. `cargo fmt --all -- --check`
+3. `cargo clippy --workspace --all-targets -- -D warnings`
+4. `cargo test --workspace` (after building `app`, `extension`, and the debug sidecar)
+5. `npm run typecheck && npm test && npm run build && npm audit --omit=dev --audit-level=high` in both `app/` and `extension/`
+6. Smoke test desktop executable (`jenzo.exe`), native host (`jenzo-native-host.exe`), and CLI/MCP (`jdm.exe --version`, `jdm.exe mcp`).
+
+## In-App Auto-Updater Signing (`TAURI_SIGNING_PRIVATE_KEY`)
+
+The Tauri v2 updater (`app/src-tauri/tauri.conf.json`) verifies every downloaded update bundle against the embedded Minisign public key ID **`66EE497E882D74CB`** (`plugins.updater.pubkey`) using the manifest at:
+`https://github.com/Jenzo0/jenzo-download-manager/releases/latest/download/latest.json`.
+
+### Configuring GitHub Repository Secrets
+1. Locate the private signing key matching public key ID `66EE497E882D74CB` (or generate a new keypair with `npx tauri signer generate -w ~/.tauri/jenzo.key` and update `plugins.updater.pubkey` in `app/src-tauri/tauri.conf.json` if rotating keys).
+2. In GitHub → **Settings → Secrets and variables → Actions → Repository secrets**, configure:
+   - `TAURI_SIGNING_PRIVATE_KEY`: full contents of the Minisign private key file (or base64-encoded key string expected by `tauri-cli`).
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the passphrase protecting `TAURI_SIGNING_PRIVATE_KEY` (leave empty/unset only if the key has no passphrase).
+3. Verify the next release tag (`v*`):
+   - `build` runs `tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'` across `windows-x64`, `linux-x64`, `macos-arm64`, and `macos-x64`, producing `.sig` files alongside each update bundle.
+   - `publish` normalizes bundle and `.sig` filenames (`tr " " "."`), runs `scripts/make-latest-json.py` with `--require-platforms` and `--out-dir out`, and validates that every `url` in `out/latest.json` is space-free and matches an asset in `out/`.
+   - Any missing platform, missing `.sig`, version mismatch, or missing `out/` asset fails the `publish` job instead of silently shipping without `latest.json`.
+
+### Unsigned Fallback Behavior
+When `TAURI_SIGNING_PRIVATE_KEY` is **not** set, `.sig` files and `latest.json` are not generated. In that case:
+- `app/src-tauri/src/updates.rs` catches the missing/failing `latest.json` check and queries `https://api.github.com/repos/Jenzo0/jenzo-download-manager/releases/latest` (skipping drafts and prereleases, comparing SemVer against `CARGO_PKG_VERSION`).
+- `UpdateBanner.tsx` receives `canInstall: false` and points the **"Get the update"** button directly to `https://github.com/Jenzo0/jenzo-download-manager/releases/tag/v<version>` so users can download installers and verify `SHA256SUMS.txt` manually.
+
+## Upgrade Verification Checklist (Preserving Queue & Settings)
+
+Before or immediately after shipping a release, verify an upgrade from the previous version (`N-1` → `N`) preserves existing downloads, queues, schedules, settings, and saved credentials across every distribution format:
+
+1. **Pre-upgrade baseline (on `N-1`):**
+   - Create a custom queue and add at least one queued/paused download item plus one completed item.
+   - Change a non-default setting (e.g., language, theme, speed limit, or default directory) and save a credential/token (proxy password or Hugging Face token).
+   - Confirm browser extension connection in **Settings → Browser integration**.
+2. **Windows NSIS (`*_x64-setup.exe`, `canInstall: true` when signed):**
+   - Data directory: `%APPDATA%\Jenzo\jenzo.db` (plus `backups/` and Windows Credential Manager).
+   - Upgrade via the in-app **"Restart & update"** banner (when `latest.json` is signed) or by running the new NSIS installer over `N-1`.
+   - Verify the app restarts cleanly, `jenzo.db` opens with no corruption warnings, all queues/items/settings/credentials remain intact, and `jenzo-native-host.exe` reconnects to the browser extension.
+3. **Windows Portable (`Jenzo-<version>-windows-x64-portable.zip`, always `canInstall: false`):**
+   - Data directory: `<exe dir>\data\jenzo.db` and DPAPI-encrypted `<exe dir>\data\vault.dpapi` (activated by `portable.txt` next to `jenzo.exe`).
+   - Extract the new portable archive over the existing portable directory (or replace `jenzo.exe`, `jdm.exe`, `jenzo-native-host.exe`, `extension/`, and runtime DLLs while keeping `portable.txt` and `data/` intact).
+   - Verify **Get the update** opens the GitHub release tag page, and after manual replacement all queue items, settings, and `vault.dpapi` secrets remain intact without writing to `%APPDATA%\Jenzo`.
+4. **macOS (`Jenzo_<version>_aarch64.dmg` / `Jenzo_<version>_x64.dmg` & `Jenzo_<version>_*.app.tar.gz`):**
+   - Data directory: `~/Library/Application Support/Jenzo/jenzo.db` (and Keychain / `JDMV1` vault when portable).
+   - Upgrade via the in-app updater (`.app.tar.gz` when signed) or by replacing the `.app` bundle from the `.dmg`.
+   - Verify queues, downloads, settings, and native messaging registration persist after restart.
+5. **Linux (`*_amd64.AppImage`, `*_amd64.deb`, `*.rpm`):**
+   - Data directory: `$XDG_DATA_HOME/jenzo/jenzo.db` (default `~/.local/share/jenzo/jenzo.db`).
+   - Upgrade the AppImage (in-app when signed and `APPIMAGE` is set, or by replacing the executable) or upgrade via `apt` / `dnf`.
+   - Verify queues, downloads, settings, and `dev.jenzo.host` browser integration persist after restart.
 
 ## Recovery & Rollback
-- **Database resilience:** `jenzo.db` runs `PRAGMA quick_check(1)` at startup, quarantines corrupt files, and automatically restores from the latest verified `VACUUM INTO` snapshot in `<data_dir>/backups/`.
+- **Database resilience:** `jenzo.db` runs `PRAGMA quick_check(1)` at startup, quarantines corrupt files (preserving `-wal`/`-shm` companions), and automatically restores from the latest verified `VACUUM INTO` snapshot in `<data_dir>/backups/`.
 - **Portable isolation:** Portable builds keep all state in `./data/` alongside `jenzo.exe` and encrypt saved secrets with Windows DPAPI (`vault.dpapi`).
+- **Release rollback:** Never delete or overwrite a broken published tag's assets in place; ship a new patch tag (`vX.Y.(Z+1)`) reverting the offending change so `latest.json`, `SHA256SUMS.txt`, and package-manager manifests advance monotonically.

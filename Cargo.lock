@@ -2937,6 +2937,7 @@ dependencies = [
  "jenzo-native-host",
  "jenzo-torrent",
  "libc",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",

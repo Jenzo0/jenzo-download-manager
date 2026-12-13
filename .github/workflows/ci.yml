@@ -68,6 +68,9 @@ jobs:
         run: |
           npm run typecheck --prefix extension
           npm test --prefix extension
+      - name: Updater manifest script tests
+        if: runner.os == 'Linux'
+        run: python3 -m unittest scripts/test_make_latest_json.py
 
   coverage:
     name: Rust Coverage (llvm-cov)
