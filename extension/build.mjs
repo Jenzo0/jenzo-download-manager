@@ -27,6 +27,10 @@ const common = {
   icons,
   action: { default_popup: 'popup.html', default_title: 'JDM', default_icon: { 16: icons[16], 32: icons[32] } },
   options_ui: { page: 'options.html', open_in_tab: true },
+  // Explicit design decision: `<all_urls>` is intentionally required for seamless cross-origin
+  // download interception, CDN redirect header capture, Alt-click bypass, and floating video
+  // detection across arbitrary sites. Enforced safeguards: loopback-only 256-bit Bearer IPC,
+  // SameSite=Strict cross-site cookie filtering, and zero telemetry (see PRIVACY.md).
   host_permissions: ['<all_urls>'],
   content_scripts: [{ matches: ['<all_urls>'], js: ['content.js'], run_at: 'document_start', all_frames: true }],
 };

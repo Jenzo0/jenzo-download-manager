@@ -1,7 +1,7 @@
 name: Release builds
 
-# Builds JDM for Windows, Linux and macOS and attaches the packages, CycloneDX SBOM, and SHA256SUMS.txt
-# to the GitHub release.
+# Builds JDM for Windows, Linux and macOS and attaches the packages, repo-wide and per-platform
+# CycloneDX SBOMs, SLSA build provenance attestations, and SHA256SUMS.txt to the GitHub release.
 #   - Pushing a tag "v*" verifies tests/clippy/deny, builds every platform with Thin-LTO, and publishes.
 #   - "Run workflow" (workflow_dispatch) rebuilds chosen platforms for an explicit release tag.
 
@@ -210,6 +210,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/make-portable.ps1 -Target ${{ matrix.target }}
+      - name: Generate platform CycloneDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: jenzo-sbom-${{ matrix.name }}.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: jenzo-${{ matrix.name }}
@@ -223,6 +231,7 @@ jobs:
             target/${{ matrix.target }}/release/bundle/**/*.app.tar.gz
             target/${{ matrix.target }}/release/bundle/**/*.sig
             packaging/out/*.zip
+            jenzo-sbom-${{ matrix.name }}.cdx.json
           retention-days: 3
           if-no-files-found: error
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -240,6 +249,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
@@ -268,6 +279,7 @@ jobs:
             -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.zip' -o -name '*.app.tar.gz' \) \
             -exec sh -c 'cp "$1" "out/$(basename "$1" | tr " " ".")"' _ {} \;
           cp jenzo-sbom.cdx.json out/jenzo-sbom.cdx.json
+          find artifacts -type f -name 'jenzo-sbom-*.cdx.json' -exec sh -c 'cp "$1" "out/$(basename "$1")"' _ {} \;
           # Updater manifest only when the bundles were signed (TAURI_SIGNING_PRIVATE_KEY secret set).
           if find artifacts -name '*.sig' | grep -q .; then
             python3 scripts/make-latest-json.py artifacts "$TAG" docs/RELEASE_NOTES.md > out/latest.json || rm -f out/latest.json
@@ -293,10 +305,16 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Jenzo Download Manager $TAG" --notes-file docs/RELEASE_NOTES.md
           fi
           gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY"
-          # Generate SHA-256 checksums covering every published release asset (including CycloneDX SBOM).
+          # Generate SHA-256 checksums covering every published release asset (including repo-wide and per-platform CycloneDX SBOMs).
           mkdir -p sums && cd sums
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --skip-existing
           rm -f SHA256SUMS.txt
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
           gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Generate build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/*
+            sums/SHA256SUMS.txt
