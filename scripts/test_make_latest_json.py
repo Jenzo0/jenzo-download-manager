@@ -72,7 +72,8 @@ class MakeLatestJsonTests(unittest.TestCase):
             manifest = json.loads(res.stdout)
             self.assertEqual(manifest["version"], "1.0.2")
             self.assertTrue(manifest["notes"].strip())
-            self.assertIn("Engine-Layer SSRF", manifest["notes"])
+            expected_notes = _MODULE.extract_release_notes(RELEASE_NOTES_PATH.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["notes"], expected_notes)
             self.assertNotIn("Verify Checksums", manifest["notes"])
 
             out_files = {p.name for p in out.iterdir() if p.is_file()}

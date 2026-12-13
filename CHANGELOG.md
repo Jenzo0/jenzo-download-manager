@@ -4,6 +4,22 @@ All notable features and changes for **Jenzo Download Manager** are documented i
 
 ---
 
+## [1.0.3] — 2026-12-13
+
+### 🔒 Supply-Chain & Dependency Remediation
+- **Rust Security & Yanked Crate Fixes (`Cargo.lock`):** Updated `serde_json` (`1.0.154` → `1.0.157`, resolving `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650`), `pin-project-lite` (`0.2.17` → `0.2.19`), and `serde`/`serde_core`/`serde_derive` (`1.0.229` → `1.0.230`) so `cargo-deny check --all-features` passes cleanly across all targets.
+- **Per-Platform CycloneDX SBOMs & SLSA Build Provenance (`.github/workflows/release.yml`, `deny.toml`):** Generated per-OS `jenzo-sbom-<platform>.cdx.json` files alongside the repo-wide `jenzo-sbom.cdx.json`, added `actions/attest-build-provenance` attestations covering release assets and `SHA256SUMS.txt`, documented `deny.toml` review cadence (`2026-12-13`), and documented on-demand external media tools (`yt-dlp`, `ffmpeg`, `deno`) separation in `SECURITY.md` and `docs/engineering/RELEASE_AND_ROLLBACK.md`.
+
+### 🔄 Auto-Updater Pipeline & Release Reliability
+- **Multi-Platform `latest.json` Generator (`scripts/make-latest-json.py`, `scripts/test_make_latest_json.py`, `.github/workflows/release.yml`):** Fixed asset prefix matching (`Jenzo Download Manager_*`, `Jenzo.Download.Manager_*`, `Jenzo_*`), `.sig` normalization, case-insensitive `## What's New` parsing, `--require-platforms` and `--out-dir` validation, and removed silent manifest-failure fallback in `release.yml`.
+- **In-App GitHub Releases Fallback (`app/src-tauri/src/updates.rs`, `app/src/views/UpdateBanner.tsx`):** Preserved signed Tauri in-app updates when available and added a fallback check against `releases/latest` (skipping drafts/prereleases) that surfaces **"Get the update"** linking directly to `releases/tag/v<version>` when `latest.json` is unavailable or on portable/package-manager installs.
+
+### 🧪 Browser E2E Gate & Privacy Verification
+- **Browser Extension Auto-Launch E2E & CI Gate (`extension/e2e/run.mjs`, `smoke-real-app.mjs`, `.github/workflows/{ci,release}.yml`):** Added real `jenzo-native-host` auto-launch-on-first-capture testing without duplicate downloads, added `npm run e2e:real` for real desktop/Firefox smoke checks, and gated both CI and release builds on Windows Chromium E2E.
+- **Privacy Matrix & Automated Invariants (`PRIVACY.md`, `crates/jenzo-core/src/settings.rs`, `extension/test/privacy.test.ts`):** Published an explicit local-only vs. outbound-network matrix, documented `<all_urls>` safeguards, and added unit tests verifying safe `Settings::default()` flags and zero external telemetry endpoints in extension builds.
+
+---
+
 ## [1.0.2] — 2026-11-28
 
 ### 🔒 Security, Privacy & Supply-Chain Hardening
