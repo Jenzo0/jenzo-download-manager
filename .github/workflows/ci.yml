@@ -69,6 +69,38 @@ jobs:
           npm run typecheck --prefix extension
           npm test --prefix extension
 
+  extension-e2e:
+    name: Extension E2E (Windows Chromium + Native Host)
+    runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+      - name: Extension deps & build
+        run: |
+          npm ci --prefix extension
+          npm run build --prefix extension
+      - name: Build native host (release)
+        run: cargo build -p jenzo-native-host --release
+      - name: Install Playwright Chromium
+        run: npx --prefix extension playwright install chromium
+      - name: Run extension E2E
+        run: npm run e2e --prefix extension
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: failure()
+        with:
+          name: extension-e2e-artifacts
+          path: extension/e2e/artifacts
+          retention-days: 5
+          if-no-files-found: ignore
+
   coverage:
     name: Rust Coverage (llvm-cov)
     runs-on: ubuntu-22.04
