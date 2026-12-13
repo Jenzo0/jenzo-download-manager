@@ -3,9 +3,9 @@
 // ipc.json into a data dir. Usable standalone:
 //   node e2e/mock-app.mjs <dataDir>
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const MOCK_SETTINGS = {
@@ -52,10 +52,15 @@ function reply(msg) {
   }
 }
 
-export async function startMockApp(dataDir) {
+export async function startMockApp(dataDir, { recordFile } = {}) {
   const token = randomBytes(32).toString('hex');
   const messages = [];
   const waiters = [];
+  const record = (entry) => {
+    if (!recordFile) return;
+    mkdirSync(dirname(recordFile), { recursive: true });
+    appendFileSync(recordFile, `${JSON.stringify(entry)}\n`);
+  };
   const server = createServer((req, res) => {
     const send = (status, body) => {
       const b = Buffer.from(JSON.stringify(body));
@@ -77,6 +82,7 @@ export async function startMockApp(dataDir) {
       }
       const entry = { receivedAt, msg };
       messages.push(entry);
+      record({ kind: 'message', receivedAt, msg });
       for (const w of waiters.slice()) {
         if (w.pred(msg)) {
           waiters.splice(waiters.indexOf(w), 1);
@@ -95,7 +101,10 @@ export async function startMockApp(dataDir) {
   const port = server.address().port;
   mkdirSync(dataDir, { recursive: true });
   const ipcFile = join(dataDir, 'ipc.json');
-  writeFileSync(ipcFile, JSON.stringify({ port, token, pid: process.pid, version: '0.0.0-mock' }));
+  const ipcTmp = join(dataDir, `ipc.json.tmp-${process.pid}`);
+  record({ kind: 'started', pid: process.pid, port, dataDir, argv: process.argv.slice(2), startedAt: Date.now() });
+  writeFileSync(ipcTmp, JSON.stringify({ port, token, pid: process.pid, version: '0.0.0-mock' }));
+  renameSync(ipcTmp, ipcFile);
   return {
     port,
     token,
@@ -121,10 +130,33 @@ export async function startMockApp(dataDir) {
   };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const dir = process.argv[2] ?? join(process.env.APPDATA ?? process.env.HOME ?? '.', 'Jenzo');
-  const app = await startMockApp(dir);
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  const self = resolve(fileURLToPath(import.meta.url));
+  const entry = resolve(process.argv[1]);
+  return process.platform === 'win32' ? self.toLowerCase() === entry.toLowerCase() : self === entry;
+}
+
+if (isMainModule()) {
+  const args = process.argv.slice(2);
+  let dir = process.env.JENZO_DATA_DIR;
+  let recordFile = process.env.JENZO_MOCK_RECORD;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--data-dir' && args[i + 1]) dir = args[++i];
+    else if (a === '--record' && args[i + 1]) recordFile = args[++i];
+    else if (a === '--background' || a === '--minimized') continue;
+    else if (!a.startsWith('-') && !dir) dir = a;
+  }
+  dir ??= join(process.env.APPDATA ?? process.env.HOME ?? '.', 'Jenzo');
+  const app = await startMockApp(dir, { recordFile });
   console.log(`mock Jenzo app on 127.0.0.1:${app.port}, ipc.json in ${dir}`);
+  const shutdown = async () => {
+    await app.close().catch(() => {});
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown());
+  process.on('SIGINT', () => void shutdown());
   setInterval(() => {
     while (app.messages.length) console.log(JSON.stringify(app.messages.shift().msg));
   }, 200);

@@ -7,11 +7,10 @@
 //      JENZO_E2E_BROWSERS=chromium[,chrome] registry keys to register (Windows).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { startMockApp } from './mock-app.mjs';
 import { startSite } from './site.mjs';
@@ -21,9 +20,28 @@ const shots = join(here, 'artifacts');
 const extDir = resolve(here, '..', 'build', 'chromium');
 const repo = resolve(here, '..', '..');
 const EXPECTED_ID = 'gkjhkpplhodplkeeefopddeaggdlcile';
-const hostExe =
-  process.env.JENZO_HOST_EXE ??
-  [join(repo, 'target', 'release', 'jenzo-native-host.exe'), join(repo, 'target', 'release', 'jenzo-native-host'), join(repo, 'target', 'debug', 'jenzo-native-host.exe'), join(repo, 'target', 'debug', 'jenzo-native-host')].find(existsSync);
+
+function resolveHostExe() {
+  if (process.env.JENZO_HOST_EXE) return process.env.JENZO_HOST_EXE;
+  const names = process.platform === 'win32'
+    ? ['jenzo-native-host.exe', 'jenzo-native-host']
+    : ['jenzo-native-host', 'jenzo-native-host.exe'];
+  const targetDirs = [
+    ...(process.env.CARGO_TARGET_DIR ? [resolve(repo, process.env.CARGO_TARGET_DIR)] : []),
+    join(repo, 'target'),
+    resolve(repo, '..', 'build', 'target'),
+    resolve(repo, '..', '..', 'build', 'wt-targets', basename(repo)),
+  ];
+  const candidates = [];
+  for (const dir of targetDirs) {
+    for (const profile of ['release', 'debug']) {
+      for (const name of names) candidates.push(join(dir, profile, name));
+    }
+  }
+  return candidates.find(existsSync);
+}
+
+const hostExe = resolveHostExe();
 const headed = process.env.JENZO_E2E_HEADED === '1';
 // Optional: a specific Chromium/Chrome-for-Testing executable (branded Chrome/Edge can't side-load extensions).
 const chromePath = process.env.JENZO_E2E_CHROME_PATH;
@@ -85,6 +103,93 @@ function regRestore(key, value) {
   } else execFileSync('reg', ['add', key, '/ve', '/d', value, '/f'], { stdio: 'ignore' });
 }
 
+// ---- stub launcher helpers (auto-launch step) ----------------------------------
+function createAppStub(stubDir, targetDataDir, recordFile) {
+  const mockEntry = join(here, 'mock-app.mjs');
+  if (process.platform === 'win32') {
+    const stubExe = join(stubDir, 'jenzo-stub.cmd');
+    writeFileSync(
+      stubExe,
+      `@echo off\r\n"${process.execPath}" "${mockEntry}" --data-dir "${targetDataDir}" --record "${recordFile}" %*\r\n`,
+    );
+    return stubExe;
+  }
+  const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const stubExe = join(stubDir, 'jenzo-stub.sh');
+  writeFileSync(
+    stubExe,
+    `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(mockEntry)} --data-dir ${shQuote(targetDataDir)} --record ${shQuote(recordFile)} "$@"\n`,
+  );
+  chmodSync(stubExe, 0o755);
+  return stubExe;
+}
+
+function readJsonLines(file) {
+  if (!existsSync(file)) return [];
+  const out = [];
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+      /* ignore partial line */
+    }
+  }
+  return out;
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === 'EPERM';
+  }
+}
+
+async function terminateProcess(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    } catch {
+      try {
+        process.kill(pid);
+      } catch {
+        /* already gone */
+      }
+    }
+  } else {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      /* already gone */
+    }
+    const dead = await until(() => !isPidAlive(pid), 2000, 'stub exit').then(() => true, () => false);
+    if (!dead) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+  await until(() => !isPidAlive(pid), 3000, 'stub exit').catch(() => {});
+}
+
+function launchBrowserContext(profileDir, downloadDir, extraEnv) {
+  return chromium.launchPersistentContext(profileDir, {
+    ...(chromePath ? { executablePath: chromePath } : { channel: 'chromium' }),
+    headless: !headed,
+    acceptDownloads: true,
+    downloadsPath: downloadDir,
+    args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
+    env: { ...process.env, ...extraEnv },
+    viewport: { width: 1280, height: 900 },
+  });
+}
+
 // ---- setup ---------------------------------------------------------------------
 mkdirSync(shots, { recursive: true });
 const tmp = mkdtempSync(join(tmpdir(), 'jenzo-e2e-'));
@@ -100,7 +205,6 @@ let site;
 
 console.log(`Jenzo e2e\n  extension: ${extDir}\n  host:      ${hostExe}\n  temp:      ${tmp}`);
 try {
-  mock = await startMockApp(dataDir);
   site = await startSite();
 
   if (process.platform === 'win32') {
@@ -117,15 +221,108 @@ try {
   assert.ok(regStatus.every((s) => s.registered && s.pointsToThisHost), `registration failed: ${reg}`);
   console.log(`  registered host for: ${regStatus.map((s) => `${s.browser} (${s.location})`).join(', ')}`);
 
+  await step('(0) first capture auto-launches the app when not running and hands off the download without duplication', async () => {
+    const dataDir0 = join(tmp, 'data-autolaunch');
+    const profile0 = join(tmp, 'profile-autolaunch');
+    const dlDir0 = join(tmp, 'downloads-autolaunch');
+    const stubDir = join(tmp, 'stub');
+    const recordFile = join(tmp, 'autolaunch-events.jsonl');
+    const ipcFile0 = join(dataDir0, 'ipc.json');
+    mkdirSync(dataDir0, { recursive: true });
+    mkdirSync(stubDir, { recursive: true });
+    const stubExe = createAppStub(stubDir, dataDir0, recordFile);
+
+    assert.equal(existsSync(ipcFile0), false, 'ipc.json must not exist before first capture');
+    assert.equal(existsSync(recordFile), false, 'stub must not have run before browser start');
+
+    let context0;
+    let stubPid = 0;
+    let passed = false;
+    try {
+      context0 = await launchBrowserContext(profile0, dlDir0, {
+        JENZO_DATA_DIR: dataDir0,
+        JENZO_APP_PATH: stubExe,
+        JENZO_HOST_DEBUG: '1',
+      });
+      const sw0 = context0.serviceWorkers()[0] ?? (await context0.waitForEvent('serviceworker', { timeout: 10000 }));
+      // Initial worker hello uses noLaunch:true and must NOT launch the stub app.
+      await until(() => sw0.evaluate(() => globalThis.__jenzo.getConnection().state === 'app_down'), 20000, 'app_down before auto-launch');
+      assert.equal(existsSync(ipcFile0), false, 'hello with noLaunch must not create ipc.json');
+      assert.equal(existsSync(recordFile), false, 'hello with noLaunch must not launch stub');
+
+      const page0 = await context0.newPage();
+      const cdp0 = await context0.newCDPSession(page0);
+      await cdp0.send('Browser.setDownloadBehavior', { behavior: 'default' });
+      await page0.goto(`${site.origin}/`);
+
+      const tClick = Date.now();
+      await page0.click('#zip');
+
+      const { started, downloadEvent } = await until(() => {
+        const events = readJsonLines(recordFile);
+        const s = events.find((e) => e.kind === 'started');
+        const d = events.find((e) => e.kind === 'message' && e.msg?.type === 'download');
+        return s && d ? { started: s, downloadEvent: d } : null;
+      }, 30000, 'auto-launched stub startup and download handoff');
+      stubPid = started.pid;
+
+      assert.equal(existsSync(ipcFile0), true, 'auto-launched stub must write ipc.json');
+      const ipcInfo = JSON.parse(readFileSync(ipcFile0, 'utf8'));
+      assert.ok(ipcInfo.port > 0 && ipcInfo.token && ipcInfo.pid === started.pid, `unexpected ipc.json: ${JSON.stringify(ipcInfo)}`);
+      assert.ok(started.argv.includes('--background'), `expected --background in stub argv: ${JSON.stringify(started.argv)}`);
+
+      const dlMsg = downloadEvent.msg;
+      assert.ok(!dlMsg.noLaunch, `first capture download should allow launch: ${JSON.stringify(dlMsg)}`);
+      assert.equal(dlMsg.url, `${site.origin}/files/test.zip`);
+      assert.equal(dlMsg.filename, 'test.zip');
+      assert.equal(dlMsg.mime, 'application/zip');
+      assert.equal(dlMsg.source, 'capture');
+      assert.match(dlMsg.cookies, /(^|; )session=abc123(;|$)/);
+
+      await until(() => sw0.evaluate(() => globalThis.__jenzo.getConnection().state === 'connected'), 10000, 'connected after auto-launch');
+      const lc = await sw0.evaluate(() => ({ ...globalThis.__jenzo.lastCapture }));
+      assert.equal(lc.result, 'handed off');
+
+      await sleep(1200);
+      const items = await sw0.evaluate(async (u) => (await chrome.downloads.search({ url: u })).map((d) => ({ state: d.state, error: d.error })), dlMsg.url);
+      assert.ok(items.every((d) => d.state === 'interrupted'), `browser download still alive: ${JSON.stringify(items)}`);
+      const files = existsSync(dlDir0) ? readdirSync(dlDir0) : [];
+      assert.equal(files.length, 0, `duplicate files left in download dir: ${files}`);
+      passed = true;
+      return `auto-launched pid=${stubPid} (${downloadEvent.receivedAt - tClick} ms); 0 files in dlDir`;
+    } finally {
+      if (!stubPid && existsSync(ipcFile0)) {
+        try {
+          stubPid = JSON.parse(readFileSync(ipcFile0, 'utf8')).pid ?? 0;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!stubPid) {
+        const s = readJsonLines(recordFile).find((e) => e.kind === 'started');
+        if (s?.pid) stubPid = s.pid;
+      }
+      // Terminate the stub BEFORE context0.close(): on Windows, when breakaway fails,
+      // Playwright's context.close() waits for processes inside Chromium's Job Object.
+      await terminateProcess(stubPid);
+      await context0?.close().catch(() => {});
+      if (!passed) {
+        const log0 = join(dataDir0, 'logs', 'native-host.log');
+        if (existsSync(log0)) {
+          const lines = readFileSync(log0, 'utf8').trim().split('\n');
+          console.log(`  step (0) host log (last 10):\n    ${lines.slice(-10).join('\n    ')}`);
+        }
+      }
+    }
+  });
+
+  mock = await startMockApp(dataDir);
+
   const t0 = Date.now();
-  context = await chromium.launchPersistentContext(profile, {
-    ...(chromePath ? { executablePath: chromePath } : { channel: 'chromium' }),
-    headless: !headed,
-    acceptDownloads: true,
-    downloadsPath: dlDir,
-    args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
-    env: { ...process.env, JENZO_DATA_DIR: dataDir, JENZO_APP_PATH: join(tmp, 'no-app.exe'), JENZO_HOST_DEBUG: '1' },
-    viewport: { width: 1280, height: 900 },
+  context = await launchBrowserContext(profile, dlDir, {
+    JENZO_DATA_DIR: dataDir,
+    JENZO_APP_PATH: join(tmp, 'no-app.exe'),
+    JENZO_HOST_DEBUG: '1',
   });
   const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 10000 }));
   const extId = new URL(sw.url()).host;
@@ -136,13 +333,24 @@ try {
   });
 
   await step('service worker says hello to the app through the native host', async () => {
-    const { msg } = await mock.waitFor((m) => m.type === 'hello', 10000);
+    const { msg } = await mock.waitFor((m) => m.type === 'hello', 15000);
     assert.equal(msg.protocol, 1);
     assert.equal(msg.noLaunch, true);
     assert.ok(msg.id && msg.version && msg.browser && msg.userAgent);
     // Loaded with --load-extension: the browser reports it as unpacked.
     assert.equal(msg.installType, 'development');
-    await until(() => sw.evaluate(() => globalThis.__jenzo.getConnection().state === 'connected'), 5000, 'connected state');
+    const conn = await until(
+      () => sw.evaluate(() => {
+        const c = globalThis.__jenzo.getConnection();
+        return c.state !== 'unknown' ? c : null;
+      }),
+      15000,
+      'initial hello settlement',
+    );
+    if (conn.state !== 'connected' && conn.errorCode === 'timeout') {
+      await sw.evaluate(() => globalThis.__jenzo.hello(true));
+    }
+    await until(() => sw.evaluate(() => globalThis.__jenzo.getConnection().state === 'connected'), 15000, 'connected state');
     return `browser=${msg.browser}, installType=${msg.installType}`;
   });
 

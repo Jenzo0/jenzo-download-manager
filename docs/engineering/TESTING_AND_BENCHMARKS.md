@@ -8,7 +8,30 @@
 | **Rust Static Analysis** | `cargo clippy --workspace --all-targets -- -D warnings` & `cargo fmt --all -- --check` | Strict zero-warning lint gate including Tauri shell (`jenzo-app`). |
 | **Frontend (React 19)** | `npm run typecheck --prefix app && npm test --prefix app` | TypeScript strict checks + Vitest unit suite (61 tests across 11 files: EN/AR RTL & untranslated-value guard, store, UI logic, media, layers, version, update schedule). |
 | **Browser Extension (MV3)** | `npm run typecheck --prefix extension && npm test --prefix extension` | TypeScript strict checks + Vitest unit suite (58 tests across 7 files: capture cookies, correlator, media sniffer, native bridge, rules, variants). |
+| **Extension Browser E2E (CI & Release Gate)** | `npm run e2e --prefix extension` | Real Playwright Chromium + unpacked MV3 extension + real `jenzo-native-host` + `mock-app.mjs`: auto-launch on first capture (`JENZO_APP_PATH` stub), `hello`, link capture + zero duplicate download, Alt+click bypass, `SameSite=Strict` cookie guard, video button (`mp4`/HLS/`probeVideo`), synthetic-click defense, batch collection, popup states, and fail-open (`app_unreachable`). Runs in `ci.yml` (`extension-e2e`) and gates `release.yml` (`verify-extension-e2e`) on `windows-latest`. |
 | **Supply Chain (CI)** | `cargo deny check` & `npm audit --omit=dev --audit-level=high` | License compliance, CVE advisories, source registry pinning. |
+
+## Browser Integration E2E vs. Real-App / Installer Smoke Tests
+
+Browser integration verification is intentionally split into two tiers:
+
+1. **Deterministic Mock CI E2E (`extension/e2e/run.mjs`, `npm run e2e --prefix extension`):**
+   - Runs automatically on `windows-latest` in both `ci.yml` (`extension-e2e`) and `release.yml` (`verify-extension-e2e`, blocking `build` and `publish`).
+   - Exercises real Chromium + the built unpacked extension + the real compiled `jenzo-native-host` binary against `extension/e2e/site.mjs` and `extension/e2e/mock-app.mjs`.
+   - Step `(0)` verifies **auto-launch on first capture** without a pre-started app: `ipc.json` does not exist, `hello` (`noLaunch: true`) leaves the app closed, clicking `#zip` causes `jenzo-native-host` to execute the `JENZO_APP_PATH` stub with `--background`, `ipc.json` is written, the download is handed off, and the browser download is cancelled/erased with zero files left in `dlDir`.
+2. **Real-App & Installer Smoke (`extension/e2e/smoke-real-app.mjs`, `npm run e2e:real --prefix extension`):**
+   - Separated from fast headless CI so release engineers can verify an actual built or installed desktop binary (`jenzo.exe` from NSIS/MSI/portable or `target/release/jenzo.exe`) + `jenzo-native-host` across **Chromium** and **Firefox** in an isolated temporary `JENZO_DATA_DIR` and browser profile (restoring Windows `HKCU\Software\*\NativeMessagingHosts\dev.jenzo.host` keys on exit).
+   - Run `npm run e2e:real --prefix extension -- --help` for full CLI flags (`--app`, `--host`, `--browser chromium|firefox`, `--headed`, `--keep-temp`). Quit any already-running Jenzo desktop instance before running `e2e:real` so `tauri-plugin-single-instance` allows the isolated test instance to bind `ipc.json` in the temporary `JENZO_DATA_DIR`.
+   - For full WebView2 capture-dialog + engine SHA-256 download completion against `jenzo-testserver`, use `node extension/e2e/real-app.mjs` (Windows CDP); on Linux, use `bash scripts/linux-smoke.sh`.
+
+### Pre-Release Browser Smoke Matrix (Windows Chromium & Firefox)
+
+| Scenario | Chromium (`--browser chromium`) | Firefox (`--browser firefox`) | Expected Result |
+| :--- | :--- | :--- | :--- |
+| **Launch on first capture** | Unpacked `build/chromium` + `HKCU\Software\Chromium\NativeMessagingHosts\dev.jenzo.host` | Temporary add-on `build/firefox` (`jenzo@jenzo.dev`) via RDP + `HKCU\Software\Mozilla\NativeMessagingHosts\dev.jenzo.host` | `ipc.json` absent initially; clicking `#zip` spawns real `jenzo.exe --background` via `jenzo-native-host`, creates `ipc.json`, `/v1/health` returns `200`, handoff succeeds. |
+| **Normal queue handoff** | Click `#sel-link` with real `jenzo.exe` already running | Click `#sel-link` with real `jenzo.exe` already running | Request relayed to existing `ipc.json` PID without relaunch; popup reports `Connected` (Chromium). |
+| **Fail-open when host absent** | Unregister host (`hostExe unregister`) in fresh browser context, click `#zip` | Unregister host (`hostExe unregister`) in fresh Firefox profile, click `#zip` | Extension detects `host_missing` / disconnect and lets the browser complete `test.zip` locally. |
+| **Zero duplicate download** | Inspect Playwright Chromium `dlDir` after captured handoffs | Inspect Firefox profile `dlDir` after captured handoffs | Browser download is cancelled/erased; `dlDir` contains `0` files on every captured handoff. |
 
 ## Benchmark Honesty Standard
 - Verified numbers live in [`docs/benchmarks.md`](../benchmarks.md) and are reproduced with `scripts/benchmark.ps1` (Windows) or `scripts/bench.sh` (Linux/macOS).
