@@ -1,6 +1,8 @@
-# Retains the current version and at most 1 previous version in build/{installers,portable,extension}.
+# Keeps ONLY the current version in build/{installers,portable,extension}
+# and cleans bloated Cargo target caches so build/ never balloons in size.
 param(
-  [string]$Mode = "post"
+  [string]$Mode = "post",
+  [switch]$CleanTarget
 )
 $ErrorActionPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
@@ -10,55 +12,61 @@ $currentVer = (Get-Content (Join-Path $root "app\src-tauri\tauri.conf.json") | C
 
 if ($Mode -eq "pre-extension") {
   $extDir = Join-Path $buildDir "extension"
-  $manifestPath = Join-Path $extDir "chromium\manifest.json"
-  if (Test-Path $manifestPath) {
-    $oldVer = (Get-Content $manifestPath | ConvertFrom-Json).version
-    if ($oldVer -and ($oldVer -ne $currentVer)) {
-      $archiveDir = Join-Path $extDir "v$oldVer"
-      Remove-Item -Recurse -Force $archiveDir
-      New-Item -ItemType Directory -Force $archiveDir | Out-Null
-      foreach ($item in @("chromium", "firefox", "jenzo-chromium.zip", "jenzo-firefox.zip")) {
-        $src = Join-Path $extDir $item
-        if (Test-Path $src) {
-          Copy-Item -Recurse -Force $src (Join-Path $archiveDir $item)
-        }
-      }
-    }
+  if (Test-Path $extDir) {
+    Get-ChildItem -Path $extDir -Force | Remove-Item -Recurse -Force
   }
   exit 0
 }
 
-# 1. Installers: keep newest 2 setup executables
+# 1. Installers: keep ONLY current version setup/msi files
 $instDir = Join-Path $buildDir "installers"
 if (Test-Path $instDir) {
-  $exes = Get-ChildItem -Path $instDir -File -Filter "*.exe" | Sort-Object Name -Descending
-  if ($exes.Count -gt 2) {
-    $exes | Select-Object -Skip 2 | Remove-Item -Force
-  }
+  Get-ChildItem -Path $instDir -File | Where-Object {
+    $_.Name -notlike "*_$currentVer*" -and $_.Name -notlike "*-$currentVer*"
+  } | Remove-Item -Force
 }
 
-# 2. Portable: keep newest 2 portable folders and newest 2 portable ZIPs
+# 2. Portable: keep ONLY current version portable folder and ZIP
 $portDir = Join-Path $buildDir "portable"
 if (Test-Path $portDir) {
-  $dirs = Get-ChildItem -Path $portDir -Directory -Filter "Jenzo-*-portable" | Sort-Object Name -Descending
-  if ($dirs.Count -gt 2) {
-    $dirs | Select-Object -Skip 2 | Remove-Item -Recurse -Force
+  Get-ChildItem -Path $portDir -Directory | Where-Object {
+    $_.Name -ne "Jenzo-$currentVer-portable"
+  } | Remove-Item -Recurse -Force
+  Get-ChildItem -Path $portDir -File | Where-Object {
+    $_.Name -ne "Jenzo-$currentVer-windows-x64-portable.zip"
+  } | Remove-Item -Force
+}
+
+# 3. Extension: remove any archived old v* subfolders
+$extDir = Join-Path $buildDir "extension"
+if (Test-Path $extDir) {
+  Get-ChildItem -Path $extDir -Directory -Filter "v*" | Remove-Item -Recurse -Force
+}
+
+# 4. Target cache hygiene: remove debug/incremental/tmp bloat (or full target when -CleanTarget)
+function Remove-DirFast([string]$Path) {
+  if (-not (Test-Path $Path)) { return }
+  Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path $Path) {
+    cmd /c "rd /s /q `"$Path`"" > $null 2>&1
   }
-  $zips = Get-ChildItem -Path $portDir -File -Filter "Jenzo-*-windows-x64-portable.zip" | Sort-Object Name -Descending
-  if ($zips.Count -gt 2) {
-    $zips | Select-Object -Skip 2 | Remove-Item -Force
+  if (Test-Path $Path) {
+    Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 
-# 3. Extension: keep current top-level build + at most 1 previous vX.Y.Z subfolder
-$extDir = Join-Path $buildDir "extension"
-if (Test-Path $extDir) {
-  $sameVerDir = Join-Path $extDir "v$currentVer"
-  if (Test-Path $sameVerDir) {
-    Remove-Item -Recurse -Force $sameVerDir
-  }
-  $prevDirs = Get-ChildItem -Path $extDir -Directory -Filter "v*" | Sort-Object Name -Descending
-  if ($prevDirs.Count -gt 1) {
-    $prevDirs | Select-Object -Skip 1 | Remove-Item -Recurse -Force
+$targetDir = Join-Path $buildDir "target"
+if (Test-Path $targetDir) {
+  if ($CleanTarget) {
+    Remove-DirFast $targetDir
+  } else {
+    foreach ($rel in @("debug", "dist", "tmp", "release\bundle", "release\incremental")) {
+      Remove-DirFast (Join-Path $targetDir $rel)
+    }
+    Get-ChildItem -Path $targetDir -Directory | Where-Object { $_.Name -like "*-windows-*" } | ForEach-Object {
+      foreach ($sub in @("debug", "release\incremental", "release\bundle")) {
+        Remove-DirFast (Join-Path $_.FullName $sub)
+      }
+    }
   }
 }

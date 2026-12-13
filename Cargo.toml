@@ -48,7 +48,7 @@ jenzo-video = { path = "crates/jenzo-video" }
 [profile.release]
 lto = false
 codegen-units = 16
-incremental = true
+incremental = false
 strip = true
 opt-level = 2
 
