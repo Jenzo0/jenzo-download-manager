@@ -25,6 +25,8 @@
   <a href="#-speed--performance-benchmarks-jdm-vs-competitors"><b>📊 Benchmarks</b></a> ·
   <a href="#-architecture--why-jdm-is-faster"><b>🧠 Architecture</b></a> ·
   <a href="#-build-from-source"><b>🛠 Build</b></a> ·
+  <a href="SECURITY.md"><b>🔒 Security</b></a> ·
+  <a href="PRIVACY.md"><b>🛡️ Privacy</b></a> ·
   <a href="#-license"><b>📄 License</b></a>
 </p>
 
@@ -308,7 +310,7 @@ Windows, Linux and macOS packages are built automatically by [GitHub Actions](.g
 | 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.0.2_x64.dmg` | Same as above, for Intel Macs. |
 | 🌐 **Chromium extension** | `jenzo-chromium.zip` | Chrome, Edge, Brave, Opera, Vivaldi, Chromium (Manifest V3). |
 | 🦊 **Firefox extension** | `jenzo-firefox.zip` | Firefox & Zen Browser. |
-| 📋 **Supply-Chain SBOM** | `jenzo-sbom.cdx.json` | CycloneDX JSON dependency manifest + `SHA256SUMS.txt`. |
+| 📋 **Supply-Chain SBOM & Provenance** | `jenzo-sbom.cdx.json` + `jenzo-sbom-<platform>.cdx.json` | Repo-wide & per-platform CycloneDX JSON SBOMs + SLSA build provenance (`gh attestation verify`) + `SHA256SUMS.txt`. |
 
 Verify any downloaded installer against `SHA256SUMS.txt` on the release page:
 
@@ -386,6 +388,13 @@ jenzo-download-manager/
 ├── docs/                        # Screenshots, benchmarks and guides
 └── .github/workflows/           # CI and multi-platform release builds
 ```
+
+---
+
+## 🔒 Security & Privacy
+
+- **Security Policy & Threat Model:** [SECURITY.md](SECURITY.md) — covers credential isolation (`OS Keyring` / Windows DPAPI / `JDMV1` vault), engine-layer SSRF & DNS-rebinding defenses, safe archive extraction, hardened local IPC, external tool SHA-256 verification, CycloneDX SBOMs, and SLSA build provenance.
+- **Privacy Transparency & Network Matrix:** [PRIVACY.md](PRIVACY.md) — documents every local-only store, every default-enabled and opt-in outbound connection (including how to disable each one), why the browser extension requires `<all_urls>` (and its safeguards), and a reproducible Clean-Profile Privacy Verification Protocol.
 
 ---
 

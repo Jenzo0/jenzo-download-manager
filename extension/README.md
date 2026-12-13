@@ -10,6 +10,15 @@ One TypeScript source, two Manifest V3 builds:
 **Stable Chromium extension ID: `gkjhkpplhodplkeeefopddeaggdlcile`** (from the public key in
 `keys/`, see `keys/README.md`). The native host allows this origin by default.
 
+## Permissions & Privacy Architecture (`<all_urls>`)
+
+JDM intentionally requests `host_permissions: ['<all_urls>']` and `<all_urls>` content-script matching in [`build.mjs`](build.mjs). Narrowing host permissions to an explicit allowlist would break core download-manager UX (automatic interception across arbitrary sites, multi-hop CDN redirect header/cookie handoff, `Alt`-click bypass before navigation starts, and video button detection on embedded players).
+
+This broad host scope is paired with three strict technical safeguards:
+1. **Loopback-only authenticated IPC:** The extension has zero remote analytics/telemetry endpoints and speaks exclusively over browser Native Messaging (`dev.jenzo.host` -> `jenzo-native-host`) to `http://127.0.0.1:<port>/v1/message` using a 256-bit OS-random Bearer token (`ipc.json` restricted to the current OS user, with symlink rejection and `Origin`/`Host` validation).
+2. **Cross-site `SameSite=Strict` cookie filtering & user policy:** [`storeCookiesToAdd`](src/shared/cookies.ts) never injects stored `SameSite=Strict` cookies when a download is initiated cross-site or with an unknown initiator, and users can restrict cookie forwarding to `allowlist` or `off` (`cookieTransferMode`).
+3. **Zero data collection:** Firefox manifest declares `data_collection_permissions: { required: ['none'] }`, and automated Vitest checks ([`test/privacy.test.ts`](test/privacy.test.ts)) enforce manifest permissions and scan built bundles for hardcoded telemetry/analytics URLs. See [`../PRIVACY.md`](../PRIVACY.md) for full details.
+
 ## Build, test, install
 
 ```

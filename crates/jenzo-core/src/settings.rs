@@ -687,4 +687,59 @@ mod tests {
         assert!(s.downloads.speed_limiter_enabled);
         assert_eq!(s.appearance.accent, "jenzo");
     }
+
+    #[test]
+    fn default_settings_preserve_privacy_invariants() {
+        let s = Settings::default();
+        // Disabled-by-default network/local surfaces and external execution hooks.
+        assert!(!s.local_api.enabled);
+        assert!(!s.local_api.allow_private_network);
+        assert!(s.local_api.tokens.is_empty());
+        assert!(!s.automation.allow_private_webhooks);
+        assert!(!s.automation.allow_private_rss);
+        assert!(s.automation.default_webhook_url.is_empty());
+        assert!(s.automation.rss_feeds.is_empty());
+        assert!(s.automation.rules.is_empty());
+        assert!(!s.antivirus.enabled);
+        assert!(!s.downloads.auto_extract);
+        assert!(s.downloads.stop_seeding_on_complete);
+
+        // No pre-seeded credentials or browser-cookie extraction for video probing.
+        assert!(s.hugging_face.token.is_empty());
+        assert!(s.hugging_face.endpoint.is_empty());
+        assert!(s.proxy.username.is_empty());
+        assert!(s.proxy.password.is_empty());
+        assert!(s.video.cookies_from_browser.is_empty());
+        assert_eq!(s.video.sponsorblock, SponsorBlock::Off);
+
+        // Documented enabled-by-default behaviors (kept pinned to PRIVACY.md).
+        assert!(s.clipboard.monitor);
+        assert!(s.clipboard.ask);
+        assert!(s.general.check_updates);
+        assert!(s.video.auto_update);
+        assert!(s.downloads.torrent_enable_dht);
+        assert!(s.downloads.torrent_enable_upnp);
+        assert!(s.capture.enabled);
+        assert!(
+            s.capture
+                .excluded_sites
+                .iter()
+                .any(|site| site == "accounts.google.com")
+        );
+    }
+
+    #[test]
+    fn settings_redaction_strips_secrets_for_storage_and_masks_for_ui() {
+        let mut s = Settings::default();
+        s.hugging_face.token = "hf_secret_abc".into();
+        s.proxy.password = "proxy_secret_xyz".into();
+
+        let stored = s.redacted_for_storage();
+        assert!(stored.hugging_face.token.is_empty());
+        assert!(stored.proxy.password.is_empty());
+
+        let ui = s.redacted_for_ui();
+        assert_eq!(ui.hugging_face.token, crate::secrets::REDACTED_SECRET);
+        assert_eq!(ui.proxy.password, crate::secrets::REDACTED_SECRET);
+    }
 }

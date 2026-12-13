@@ -5,26 +5,37 @@ version = 2
 # In cargo-deny v2, all RustSec vulnerabilities are denied unconditionally.
 unmaintained = "all"
 yanked = "deny"
+# Advisory Exceptions Review Policy:
+# - Last reviewed: 2026-12-13
+# - Review cadence: quarterly (every 90 days) and prior to every minor/major release, or whenever
+#   Cargo.lock updates `librqbit`, `tauri-plugin-updater`, or `tauri`.
+# - Dual `zip` versions in Cargo.lock / jenzo-sbom*.cdx.json:
+#     * `zip 4.6.1` is pulled transitively by `tauri-plugin-updater 2.12.0` (`jenzo-app` only) and
+#       only processes Ed25519-signature-verified updater archives.
+#     * `zip 9.8.2` is JDM's direct workspace dependency (`jenzo-core` safe archive extractor &
+#       `jenzo-video` tool installer), patched against Zip Slip/path traversal/symlink escapes.
+#   Because Cargo resolves one version per incompatible SemVer major range, both 4.6.1 and 9.8.2
+#   coexist in the SBOM until `tauri-plugin-updater` upgrades its `zip` requirement.
 ignore = [
-    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-01): unmaintained notice only (no CVE); migration to `jiff` planned.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained notice (no CVE); tracked under DEP-01 in AUDIT_AND_DEFECTS.md" },
-    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-02): pinned by librqbit-utp 0.7.0 (`ringbuf = ^0.4.7`); byte elements cannot panic on Drop.
-    { id = "RUSTSEC-2026-0293", reason = "pinned by librqbit-utp 0.7.0 (DEP-02); byte buffers cannot panic in Drop" },
-    # Tracked in docs/engineering/AUDIT_AND_DEFECTS.md (DEP-03): pinned by tauri-plugin-updater 2.12.0 (`zip = ^4`).
-    # JDM's own archive extractor uses patched zip >= 9.8.2 with strict custom path/symlink checks;
+    # Reviewed 2026-12-13 (DEP-01): unmaintained notice only (no CVE); direct dependency in jenzo-core/jenzo-video and transitive in librqbit-dht/dash-mpd-core/m3u8-rs/ntlmclient/suppaftp. Migration to `jiff` planned for direct callers.
+    { id = "RUSTSEC-2026-0543", reason = "reviewed 2026-12-13: chrono unmaintained notice (no CVE); tracked under DEP-01 in AUDIT_AND_DEFECTS.md" },
+    # Reviewed 2026-12-13 (DEP-02): pinned by librqbit-utp 0.7.0 (`ringbuf = ^0.4.7`); only triggers if element Drop panics, and librqbit-utp buffers primitive bytes.
+    { id = "RUSTSEC-2026-0293", reason = "reviewed 2026-12-13: pinned by librqbit-utp 0.7.0 (DEP-02); byte buffers cannot panic in Drop" },
+    # Reviewed 2026-12-13 (DEP-03): pinned by tauri-plugin-updater 2.12.0 (`zip = ^4`, resolved 4.6.1).
+    # JDM's own archive extractor and tool unpacker use patched zip 9.8.2 (`zip >= 9`) with strict custom path/symlink checks;
     # tauri-plugin-updater only executes when TAURI_SIGNING_PRIVATE_KEY is configured and verifies Ed25519 signatures before extraction.
-    { id = "RUSTSEC-2026-0367", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
-    { id = "RUSTSEC-2026-0368", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
-    { id = "RUSTSEC-2026-0369", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
-    { id = "RUSTSEC-2026-0429", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
-    { id = "RUSTSEC-2026-0545", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
-    { id = "RUSTSEC-2026-0548", reason = "zip v4 pinned by tauri-plugin-updater 2.12.0 (DEP-03); JDM extractor uses patched zip 9.8.2" },
-    # Upstream transitive unmaintained notices only (no CVEs), surfaced by `unmaintained = "all"`:
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error transitive build-time macro pinned by upstream; no CVE" },
-    { id = "RUSTSEC-2025-0060", reason = "crypto-hash transitive dependency pinned by upstream; no CVE" },
-    { id = "RUSTSEC-2026-0370", reason = "zvariant consolidated into zbus, pinned transitively by tauri-plugin-*; no CVE" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names consolidated into zbus, pinned transitively by tauri-plugin-*; no CVE" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive consolidated into zbus, pinned transitively by tauri-plugin-*; no CVE" },
+    { id = "RUSTSEC-2026-0367", reason = "reviewed 2026-12-13: zip 4.6.1 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0368", reason = "reviewed 2026-12-13: zip 4.6.1 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0369", reason = "reviewed 2026-12-13: zip 4.6.1 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0429", reason = "reviewed 2026-12-13: zip 4.6.1 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0545", reason = "reviewed 2026-12-13: zip 4.6.1 pinned by tauri-plugin-updater 2.12.0 (DEP-03; Ed25519-signed updates only)" },
+    { id = "RUSTSEC-2026-0548", reason = "reviewed 2026-12-13: zip 4.6.1 pinned by tauri-plugin-updater 2.12.0 (DEP-03); JDM extractor uses patched zip 9.8.2" },
+    # Reviewed 2026-12-13: upstream transitive unmaintained notices only (no CVEs), surfaced by `unmaintained = "all"`:
+    { id = "RUSTSEC-2024-0370", reason = "reviewed 2026-12-13: proc-macro-error transitive build-time macro pinned by upstream (Linux/desktop crates); no CVE" },
+    { id = "RUSTSEC-2025-0060", reason = "reviewed 2026-12-13: crypto-hash 0.3.4 transitive via librqbit-sha1-wrapper 9.1.0; no CVE" },
+    { id = "RUSTSEC-2026-0370", reason = "reviewed 2026-12-13: zvariant 5.15.0 consolidated into zbus, pinned transitively by Linux desktop/Tauri crates; no CVE" },
+    { id = "RUSTSEC-2026-0371", reason = "reviewed 2026-12-13: zbus_names 4.3.4 consolidated into zbus, pinned transitively by Linux desktop/Tauri crates; no CVE" },
+    { id = "RUSTSEC-2026-0372", reason = "reviewed 2026-12-13: zvariant_derive 5.15.0 consolidated into zbus, pinned transitively by Linux desktop/Tauri crates; no CVE" },
 ]
 
 [licenses]
