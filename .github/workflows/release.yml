@@ -261,16 +261,21 @@ jobs:
           upload-release-assets: false
       - name: Collect installers, SBOM and checksums
         shell: bash
+        env:
+          MATRIX_JSON: ${{ needs.plan.outputs.matrix }}
         run: |
           set -euo pipefail
           mkdir -p out
           find artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' \
-            -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.zip' -o -name '*.app.tar.gz' \) \
+            -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.zip' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
             -exec sh -c 'cp "$1" "out/$(basename "$1" | tr " " ".")"' _ {} \;
           cp jenzo-sbom.cdx.json out/jenzo-sbom.cdx.json
           # Updater manifest only when the bundles were signed (TAURI_SIGNING_PRIVATE_KEY secret set).
           if find artifacts -name '*.sig' | grep -q .; then
-            python3 scripts/make-latest-json.py artifacts "$TAG" docs/RELEASE_NOTES.md > out/latest.json || rm -f out/latest.json
+            req_platforms=$(python3 -c 'import json, os; m = {"windows-x64": "windows-x86_64", "linux-x64": "linux-x86_64", "macos-arm64": "darwin-aarch64", "macos-x64": "darwin-x86_64"}; print(",".join(m[i["name"]] for i in json.loads(os.environ["MATRIX_JSON"])["include"]))')
+            python3 scripts/make-latest-json.py out "$TAG" docs/RELEASE_NOTES.md \
+              --require-platforms "$req_platforms" --out-dir out > out/latest.json
+            python3 -c 'import json, os, pathlib; d = json.loads(pathlib.Path("out/latest.json").read_text(encoding="utf-8")); out = {p.name for p in pathlib.Path("out").iterdir() if p.is_file()}; assert d.get("version") == os.environ["TAG"].lstrip("v"), "version mismatch"; assert d.get("platforms"), "no platforms"; bad = [k for k, v in d["platforms"].items() if " " in v.get("url", "") or v.get("url", "").rsplit("/", 1)[-1] not in out or not v.get("signature")]; assert not bad, f"invalid latest.json entries: {bad}"; print("Validated latest.json platforms:", sorted(d["platforms"]))'
           fi
           ls -la out
           [ -n "$(ls -A out)" ] || { echo "Nothing was built"; exit 1; }
