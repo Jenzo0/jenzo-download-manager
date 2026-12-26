@@ -1220,7 +1220,7 @@ pub async fn model_hardware() -> serde_json::Value {
 }
 
 #[tauri::command]
-pub async fn monthly_usage(core: State<'_, Core>) -> std::collections::BTreeMap<String, u64> {
+pub fn monthly_usage(core: State<'_, Core>) -> std::collections::BTreeMap<String, u64> {
     core.monthly_usage()
 }
 
