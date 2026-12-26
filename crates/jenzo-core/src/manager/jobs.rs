@@ -41,6 +41,7 @@ pub struct ItemDetails {
 }
 
 pub(crate) struct JobOutcome {
+    pub job: Job,
     pub id: String,
     pub result: JobResult,
 }
@@ -76,6 +77,14 @@ pub(crate) struct EngineJob {
 }
 
 impl Job {
+    pub fn same_run(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Engine(a), Self::Engine(b)) => Arc::ptr_eq(a, b),
+            (Self::Video(a), Self::Video(b)) => Arc::ptr_eq(a, b),
+            (Self::Torrent(a), Self::Torrent(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
     pub fn progress(&self, item: &DownloadItem) -> Progress {
         match self {
             Job::Engine(j) => {
@@ -551,7 +560,11 @@ fn build_request(core: &Core, item: &DownloadItem, settings: &Settings) -> Resul
         req.destination.file_name = Some(item.file_name.clone());
     }
     req.expect_file = crate::categories::is_binary_file_name(&item.file_name);
-    req.connections = item.connections.max(1);
+    req.connections = if settings.low_resource {
+        item.connections.clamp(1, 4)
+    } else {
+        item.connections.max(1)
+    };
     req.speed_limit = item.speed_limit;
     req.proxy = Some(proxy_config(settings));
     req.http = http_preference(settings);
@@ -651,6 +664,7 @@ fn spawn_engine(core: &Core, item: &DownloadItem, media: bool) -> Result<Job> {
 
     // Outcome reporter.
     let core3 = core.clone();
+    let run = Job::Engine(job.clone());
     let id = item.id.clone();
     tokio::spawn(async move {
         let result = handle.wait().await;
@@ -680,7 +694,11 @@ fn spawn_engine(core: &Core, item: &DownloadItem, media: bool) -> Result<Job> {
                 resumable: matches!(e, EngineError::RangeNotSupported).then_some(false),
             },
         };
-        let _ = core3.0.outcomes.send(JobOutcome { id, result });
+        let _ = core3.0.outcomes.send(JobOutcome {
+            job: run,
+            id,
+            result,
+        });
     });
     Ok(Job::Engine(job))
 }
@@ -749,6 +767,7 @@ impl VideoJob {
                 },
             };
             let _ = core.0.outcomes.send(JobOutcome {
+                job: Job::Video(j),
                 id: item.id.clone(),
                 result,
             });
@@ -1489,6 +1508,7 @@ impl TorrentJob {
                 },
             };
             let _ = core.0.outcomes.send(JobOutcome {
+                job: Job::Torrent(j),
                 id: item.id.clone(),
                 result,
             });

@@ -130,9 +130,33 @@ pub fn should_scan(cfg: &Antivirus, file: &Path) -> bool {
         .any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&ext))
 }
 
+pub fn validate(cfg: &Antivirus) -> anyhow::Result<()> {
+    if cfg.enabled && matches!(cfg.kind, AntivirusKind::Custom) {
+        anyhow::ensure!(
+            !cfg.command.trim().is_empty() && !cfg.command.contains(['\0', '\n', '\r']),
+            "Choose a scanner executable"
+        );
+        anyhow::ensure!(
+            !cfg.args.contains(['\0', '\n', '\r'])
+                && cfg.args.matches('"').count().is_multiple_of(2),
+            "Invalid scanner arguments"
+        );
+        anyhow::ensure!(
+            split_args(&cfg.args).iter().any(|s| s.contains("{file}")),
+            "Scanner arguments must include {{file}}"
+        );
+    }
+    Ok(())
+}
+
 pub async fn scan(cfg: &Antivirus, file: &Path) -> ScanResult {
     if !should_scan(cfg, file) {
         return ScanResult::Skipped;
+    }
+    if let Err(e) = validate(cfg) {
+        return ScanResult::Error {
+            detail: e.to_string(),
+        };
     }
     let Some((exe, args)) = scanner(cfg) else {
         return ScanResult::Error {
@@ -145,41 +169,50 @@ pub async fn scan(cfg: &Antivirus, file: &Path) -> ScanResult {
         .map(|a| a.replace("{file}", &file_str))
         .collect();
     let mut cmd = Command::new(&exe);
-    cmd.args(&args);
+    cmd.args(&args)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
-    match cmd.output().await {
-        Ok(out) => {
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let detail = text
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .take(6)
-                .collect::<Vec<_>>()
-                .join("\n");
-            // Defender: 0 clean, 2 threat found. clamscan: 0 clean, 1 infected, 2 error.
-            match out.status.code() {
+    match tokio::time::timeout(std::time::Duration::from_secs(120), cmd.status()).await {
+        Err(_) => ScanResult::Error {
+            detail: "Scanner timed out after 120 seconds".into(),
+        },
+        Ok(Err(e)) => ScanResult::Error {
+            detail: e.to_string(),
+        },
+        Ok(Ok(status)) => {
+            let detail = format!("Scanner returned {status}");
+            match status.code() {
                 Some(0) => ScanResult::Clean,
-                Some(1) if !matches!(cfg.kind, AntivirusKind::Defender) => {
-                    ScanResult::Infected { detail }
-                }
+                Some(1) if !is_defender(&exe) => ScanResult::Infected { detail },
                 Some(2) if is_defender(&exe) => ScanResult::Infected { detail },
                 _ => ScanResult::Error { detail },
             }
         }
-        Err(e) => ScanResult::Error {
-            detail: format!("{}: {e}", exe.display()),
-        },
     }
 }
 
 fn is_defender(exe: &Path) -> bool {
     exe.file_name()
         .is_some_and(|n| n.eq_ignore_ascii_case("MpCmdRun.exe"))
+}
+
+/// Disable direct execution without overwriting an existing path or crossing a filesystem.
+pub(crate) fn quarantine(path: &Path) -> std::io::Result<PathBuf> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::other("Not a regular file"));
+    }
+    let target = path.with_file_name(format!("{}.jdm-quarantine", uuid::Uuid::new_v4()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(path, &target)?;
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -193,6 +226,32 @@ mod tests {
             vec!["--scan", "{file}", "-x"]
         );
         assert_eq!(split_args(r#""a b" """#), vec!["a b", ""]);
+    }
+
+    #[test]
+    fn validate_scanner_args() {
+        let mut cfg = Antivirus {
+            enabled: true,
+            kind: AntivirusKind::Custom,
+            command: "scanner".into(),
+            ..Default::default()
+        };
+        for bad in ["--help", "\"{file}", "{file}\n"] {
+            cfg.args = bad.into();
+            assert!(validate(&cfg).is_err());
+        }
+        cfg.args = "--scan \"{file}\"".into();
+        assert!(validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn quarantine_retains_bytes_with_inert_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("test.bin");
+        std::fs::write(&file, b"fixture").unwrap();
+        let target = quarantine(&file).unwrap();
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(target).unwrap(), b"fixture");
     }
 
     #[test]

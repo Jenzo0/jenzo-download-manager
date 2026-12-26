@@ -17,6 +17,8 @@ USAGE:
   jdm [--api-url URL] [--token TOKEN] <command> [args...]
 
 COMMANDS:
+  usage                                         Show monthly payload bytes
+  library                                       Verify local files, duplicates and checkpoints (admin)
   health                                        Check running JDM Local API health
   stats [--json]                                Show aggregate download statistics
   list [--status all|active|paused|completed|failed] [--json]
@@ -99,6 +101,11 @@ async fn run() -> Result<()> {
     let client = ApiClient::connect(api_url.as_deref(), token.as_deref())?;
 
     match cmd {
+        "library" | "usage" => {
+            let data: Value = client.get_json(&format!("/api/v1/{cmd}")).await?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+            Ok(())
+        }
         "health" => {
             let v: Value = client.get_json("/api/v1/health").await?;
             println!("{}", serde_json::to_string_pretty(&v)?);

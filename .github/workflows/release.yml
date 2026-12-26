@@ -8,6 +8,7 @@ name: Release builds
 on:
   push:
     tags: ["v*"]
+    branches: ["build/v*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -47,6 +48,8 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag }}"; WIN="${{ inputs.windows }}"; LNX="${{ inputs.linux }}"; MAC="${{ inputs.macos }}"
+          elif [ "$GITHUB_REF_TYPE" = branch ]; then
+            TAG="$GITHUB_SHA"; WIN=true; LNX=true; MAC=true
           else
             TAG="${GITHUB_REF_NAME}"; WIN=true; LNX=true; MAC=true
           fi
@@ -93,6 +96,10 @@ jobs:
           npm ci --prefix extension
           npm run build --prefix app
           npm run build --prefix extension
+      - name: Companion tools and updater tests
+        run: |
+          node --test tools/jenzo/tools.test.mjs
+          python3 -m unittest scripts/test_make_latest_json.py
       - name: Sidecar (debug) for clippy
         run: node scripts/build-sidecar.mjs --debug
       - name: Clippy (strict)
@@ -187,14 +194,14 @@ jobs:
       - name: Build app
         working-directory: app
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.APPLE_TEAM_ID || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         shell: bash
         run: |
           # Unset secrets that are not configured: an empty APPLE_CERTIFICATE would make the bundler
@@ -244,6 +251,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/make-portable.ps1 -Target ${{ matrix.target }}
+      - name: Package optional companion tools
+        if: runner.os == 'Linux'
+        run: zip -r extension/build/jenzo-tools.zip tools/jenzo
       - name: Generate platform CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
@@ -279,7 +289,7 @@ jobs:
     name: Publish GitHub release
     needs: [plan, verify, verify-extension-e2e, build]
     # Strict all-or-nothing gate: never publish an incomplete release when any platform or gate fails.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' && needs.verify-extension-e2e.result == 'success' && needs.build.result == 'success' }}
+    if: ${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' && needs.verify-extension-e2e.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

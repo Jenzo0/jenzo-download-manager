@@ -9,8 +9,10 @@
 mod capture;
 mod grab;
 mod jobs;
+mod maintenance;
 mod peek;
 mod queues;
+mod usage;
 
 pub use capture::{
     BatchDecision, CaptureDecision, NewItem, ONE_AT_A_TIME_QUEUE, StartMode, VideoDecision,
@@ -95,6 +97,7 @@ pub(crate) struct State {
     pub categories: Vec<Category>,
     pub queues: Vec<Queue>,
     pub jobs: HashMap<String, Job>,
+    deleting: HashSet<String>,
     pub captures: HashMap<String, capture::PendingCapture>,
     pub batches: HashMap<String, BatchInfo>,
     pub videos: HashMap<String, VideoCapture>,
@@ -111,6 +114,7 @@ pub(crate) struct State {
 
 pub(crate) struct Inner {
     pub db: Db,
+    usage: Mutex<usage::Usage>,
     pub secrets: crate::secrets::SecretStore,
     pub state: Mutex<State>,
     pub events: broadcast::Sender<CoreEvent>,
@@ -120,6 +124,8 @@ pub(crate) struct Inner {
     pub queue_limiters: Mutex<HashMap<String, Arc<jenzo_engine::RateLimiter>>>,
     /// Held while queue admission counts free slots and starts items (see `admit`).
     pub admission: Mutex<()>,
+    lifecycle: Mutex<()>,
+    scans: tokio::sync::Semaphore,
     pub outcomes: mpsc::UnboundedSender<JobOutcome>,
     pub data_dir: PathBuf,
     pub ipc: Mutex<Option<crate::ipc::IpcServer>>,
@@ -273,6 +279,7 @@ impl Core {
             categories,
             queues,
             jobs: HashMap::new(),
+            deleting: HashSet::new(),
             captures: HashMap::new(),
             batches: HashMap::new(),
             videos: HashMap::new(),
@@ -283,7 +290,12 @@ impl Core {
             queue_was_busy: HashSet::new(),
             last_schedule_tick: chrono::Local::now().naive_local(),
         };
+        let usage = db
+            .get_setting("usage_v1")?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
         let core = Core(Arc::new(Inner {
+            usage: Mutex::new(usage),
             db,
             secrets,
             state: Mutex::new(state),
@@ -293,6 +305,8 @@ impl Core {
             torrent: tokio::sync::OnceCell::new(),
             queue_limiters: Mutex::new(HashMap::new()),
             admission: Mutex::new(()),
+            lifecycle: Mutex::new(()),
+            scans: tokio::sync::Semaphore::new(2),
             outcomes: outcome_tx,
             data_dir: opts.data_dir.clone(),
             ipc: Mutex::new(None),
@@ -455,13 +469,15 @@ impl Core {
         let created = crate::api::mint_token(trimmed, scopes);
         let settings = {
             let mut st = self.0.state.lock();
-            st.settings.local_api.tokens.push(created.record.clone());
-            st.settings.clone()
+            let mut next = st.settings.clone();
+            next.local_api.tokens.push(created.record.clone());
+            self.0.db.set_setting(
+                "settings",
+                &serde_json::to_string(&next.redacted_for_storage())?,
+            )?;
+            st.settings = next.clone();
+            next
         };
-        self.0.db.set_setting(
-            "settings",
-            &serde_json::to_string(&settings.redacted_for_storage())?,
-        )?;
         if write_discovery {
             self.0.secrets.set("local_api_cli_token", &created.token);
             let core = self.clone();
@@ -481,18 +497,19 @@ impl Core {
     pub fn revoke_api_token(&self, id: &str) -> Result<bool> {
         let (removed, settings) = {
             let mut st = self.0.state.lock();
-            let before = st.settings.local_api.tokens.len();
-            st.settings.local_api.tokens.retain(|t| t.id != id);
-            (
-                st.settings.local_api.tokens.len() != before,
-                st.settings.clone(),
-            )
+            let mut next = st.settings.clone();
+            next.local_api.tokens.retain(|t| t.id != id);
+            let removed = next.local_api.tokens.len() != st.settings.local_api.tokens.len();
+            if removed {
+                self.0.db.set_setting(
+                    "settings",
+                    &serde_json::to_string(&next.redacted_for_storage())?,
+                )?;
+                st.settings = next.clone();
+            }
+            (removed, next)
         };
         if removed {
-            self.0.db.set_setting(
-                "settings",
-                &serde_json::to_string(&settings.redacted_for_storage())?,
-            )?;
             let ui = settings.redacted_for_ui();
             self.emit(CoreEvent::SettingsChanged(Box::new(ui)));
         }
@@ -547,9 +564,9 @@ impl Core {
                 timestamp_ms: now_ms(),
                 kind: kind.to_string(),
                 rule_name: rule_name.into(),
-                target: target.into(),
+                target: redact_log_line(&target.into()),
                 success,
-                detail: detail.into(),
+                detail: redact_log_line(&detail.into()),
             });
     }
 
@@ -762,7 +779,7 @@ impl Core {
         };
         if changed {
             if let Some((ref name, limit)) = active {
-                self.0.engine.global_limiter().set_rate(limit);
+                self.apply_runtime_settings();
                 self.record_automation(
                     "schedule",
                     name,
@@ -775,12 +792,7 @@ impl Core {
                     },
                 );
             } else {
-                let global = if s.downloads.speed_limiter_enabled {
-                    s.downloads.speed_limit
-                } else {
-                    0
-                };
-                self.0.engine.global_limiter().set_rate(global);
+                self.apply_runtime_settings();
                 self.record_automation(
                     "schedule",
                     "default",
@@ -880,6 +892,13 @@ impl Core {
             let prev_proxy = st.settings.proxy.password.clone();
             let mut s = st.settings.clone();
             s.apply_patch(patch).context("invalid settings")?;
+            if s.antivirus != st.settings.antivirus {
+                crate::antivirus::validate(&s.antivirus)?;
+            }
+            self.0.db.set_setting(
+                "settings",
+                &serde_json::to_string(&s.redacted_for_storage())?,
+            )?;
             if s.hugging_face.token == crate::secrets::REDACTED_SECRET {
                 s.hugging_face.token = prev_hf;
             } else if s.hugging_face.token != prev_hf {
@@ -897,10 +916,6 @@ impl Core {
             st.settings = s.clone();
             s
         };
-        self.0.db.set_setting(
-            "settings",
-            &serde_json::to_string(&settings.redacted_for_storage())?,
-        )?;
         self.apply_runtime_settings();
         if self.0.ipc.lock().is_some() {
             let core = self.clone();
@@ -916,14 +931,25 @@ impl Core {
         self.update_settings(&value)
     }
 
-    /// Push settings that affect running components (limiters, engine, clipboard, video).
-    fn apply_runtime_settings(&self) {
-        let s = self.settings();
+    fn effective_limit(&self, s: &Settings) -> u64 {
         let global = if s.downloads.speed_limiter_enabled {
             s.downloads.speed_limit
         } else {
             0
         };
+        self.0
+            .active_bw_schedule
+            .lock()
+            .as_ref()
+            .map(|(_, limit)| *limit)
+            .or_else(|| s.network_limits.get(&s.connection.bind_interface).copied())
+            .unwrap_or(global)
+    }
+
+    /// Push settings that affect running components (limiters, engine, clipboard, video).
+    fn apply_runtime_settings(&self) {
+        let s = self.settings();
+        let global = self.effective_limit(&s);
         self.0.engine.global_limiter().set_rate(global);
         self.apply_engine_config();
         self.0.video.set_options(jobs::video_options(&s));
@@ -951,15 +977,22 @@ impl Core {
         id: &str,
         f: impl FnOnce(&mut DownloadItem) -> R,
     ) -> Option<R> {
-        let (r, item) = {
-            let mut st = self.0.state.lock();
-            let item = st.items.get_mut(id)?;
-            let r = f(item);
-            self.sanitize_item_for_storage(item);
-            (r, item.clone())
-        };
+        let mut st = self.0.state.lock();
+        let item = st.items.get_mut(id)?;
+        let r = f(item);
+        self.sanitize_item_for_storage(item);
+        let item = item.clone();
+        // Serialize saves with checkpoints/deletion. Failed writes stay pending for retry.
         if let Err(e) = self.0.db.upsert_download(&item) {
             tracing::error!("persist {id}: {e}");
+            if st.dirty.insert(id.to_owned()) {
+                self.emit(CoreEvent::Notify {
+                    title: "Download not saved".into(),
+                    body: "Database write failed. Retrying automatically.".into(),
+                });
+            }
+        } else {
+            st.dirty.remove(id);
         }
         self.emit(CoreEvent::ItemUpdated(item));
         Some(r)
@@ -1097,9 +1130,14 @@ impl Core {
     }
 
     pub(crate) fn start_item(&self, id: &str) -> Result<()> {
+        let _transition = self.0.lifecycle.lock();
+        self.start_locked(id)
+    }
+
+    fn start_locked(&self, id: &str) -> Result<()> {
         let item = {
             let st = self.0.state.lock();
-            if st.jobs.contains_key(id) {
+            if st.jobs.contains_key(id) || st.deleting.contains(id) {
                 return Ok(());
             }
             st.items
@@ -1107,7 +1145,7 @@ impl Core {
                 .cloned()
                 .ok_or_else(|| anyhow!("unknown item"))?
         };
-        if item.trashed || item.status == Status::Completed {
+        if item.trashed || matches!(item.status, Status::Completed | Status::Processing) {
             return Ok(());
         }
         self.with_item(id, |i| {
@@ -1220,19 +1258,21 @@ impl Core {
         permanent: bool,
     ) -> Result<()> {
         let use_trash = self.settings().general.use_trash && !permanent;
-        let mut removed = Vec::new();
         for id in ids {
+            let _deletion = maintenance::Deletion::begin(self, id)?;
             let Some(item) = self.item(id) else { continue };
             let leaving_list = !(use_trash && !item.trashed);
             if leaving_list || delete_files {
                 let job = self.0.state.lock().jobs.remove(id);
                 if let Some(job) = job {
                     job.cancel(delete_files);
+                    self.with_item(id, |i| i.status = Status::Paused);
+                    platform_keep_awake(self);
                 }
                 if item.kind == ItemKind::Torrent
                     && let (Some(t), Some(hash)) = (self.0.torrent.get(), jobs::torrent_hash(&item))
                 {
-                    let _ = t.remove(&hash, delete_files).await;
+                    t.remove(&hash, delete_files).await?;
                 }
             } else if let Some(job) = self.0.state.lock().jobs.get(id) {
                 // Into the trash: pause (not cancel) so the resume point is saved and the
@@ -1240,10 +1280,10 @@ impl Core {
                 job.pause();
             }
             if delete_files {
-                remove_item_files(&item);
+                remove_item_files(&item)?;
             } else if leaving_list && item.status != Status::Completed {
                 // A partial file can't be resumed once its item is gone: don't leave it behind.
-                remove_partial_files(&item);
+                remove_partial_files(&item)?;
             }
             if !leaving_list {
                 self.with_item(id, |i| {
@@ -1260,14 +1300,14 @@ impl Core {
                     }
                 });
             } else {
-                self.0.state.lock().items.remove(id);
-                self.0.secrets.delete_item_secrets(id);
+                let mut st = self.0.state.lock();
                 self.0.db.delete_download(id)?;
-                removed.push(id.clone());
+                st.items.remove(id);
+                st.dirty.remove(id);
+                st.speed_history.remove(id);
+                self.0.secrets.delete_item_secrets(id);
+                self.emit(CoreEvent::ItemsRemoved(vec![id.clone()]));
             }
-        }
-        if !removed.is_empty() {
-            self.emit(CoreEvent::ItemsRemoved(removed));
         }
         Ok(())
     }
@@ -1308,11 +1348,18 @@ impl Core {
     /// Download again from scratch (keeps settings, discards data).
     pub fn redownload(&self, id: &str) -> Result<()> {
         let _rt = crate::rt::enter();
-        if let Some(job) = self.0.state.lock().jobs.remove(id) {
-            job.cancel(true);
+        let _transition = self.0.lifecycle.lock();
+        if self.0.state.lock().deleting.contains(id) {
+            anyhow::bail!("Deletion in progress");
+        }
+        if self.0.state.lock().jobs.contains_key(id) {
+            anyhow::bail!("Pause the download before restarting it from scratch");
         }
         let item = self.item(id).ok_or_else(|| anyhow!("unknown item"))?;
-        remove_item_files(&item);
+        if item.status == Status::Processing {
+            anyhow::bail!("Wait for processing to finish");
+        }
+        remove_item_files(&item)?;
         self.with_item(id, |i| {
             i.downloaded = 0;
             i.resume = None;
@@ -1321,7 +1368,7 @@ impl Core {
             i.finished_at = None;
             i.trashed = false;
         });
-        self.start_item(id)
+        self.start_locked(id)
     }
 
     pub fn item_details(&self, id: &str) -> Option<ItemDetails> {
@@ -1364,7 +1411,10 @@ impl Core {
         let core = self.clone();
         tokio::spawn(async move {
             while let Some(outcome) = outcomes.recv().await {
-                core.handle_outcome(outcome).await;
+                let core = core.clone();
+                tokio::spawn(async move {
+                    core.handle_outcome(outcome).await;
+                });
             }
         });
         // Live progress at 4 Hz, speed history at 2 Hz.
@@ -1375,6 +1425,9 @@ impl Core {
             loop {
                 tick.tick().await;
                 n += 1;
+                if !n.is_multiple_of(4) && core.0.state.lock().settings.low_resource {
+                    continue;
+                }
                 core.progress_tick(n.is_multiple_of(2));
             }
         });
@@ -1429,6 +1482,7 @@ impl Core {
         // same lock to remove it) announces its end only after this progress, never before it
         // (#41: late progress kept a finished row "downloading").
         let mut st = self.0.state.lock();
+        let alert = st.settings.monthly_alert_bytes;
         let progress: Vec<Progress> = {
             let mut out = Vec::new();
             let ids: Vec<String> = st.jobs.keys().cloned().collect();
@@ -1445,6 +1499,7 @@ impl Core {
                     }
                 }
                 if let Some(item) = st.items.get_mut(&id) {
+                    self.record_bytes(p.downloaded.saturating_sub(item.downloaded), alert);
                     item.downloaded = p.downloaded;
                     if p.size.is_some() {
                         item.size = p.size;
@@ -1481,33 +1536,52 @@ impl Core {
         for (id, job) in jobs {
             if let Some(resume) = job.checkpoint().await {
                 let mut st = self.0.state.lock();
-                if let Some(item) = st.items.get_mut(&id) {
+                if st
+                    .jobs
+                    .get(&id)
+                    .is_some_and(|current| current.same_run(&job))
+                    && let Some(item) = st.items.get_mut(&id)
+                {
                     item.resume = Some(resume);
+                    st.dirty.insert(id);
                 }
             }
         }
-        let dirty: Vec<DownloadItem> = {
-            let mut st = self.0.state.lock();
-            let ids: Vec<String> = st.dirty.drain().collect();
-            ids.iter()
-                .filter_map(|id| st.items.get(id).cloned())
-                .collect()
-        };
-        if !dirty.is_empty()
-            && let Err(e) = self.0.db.upsert_downloads(&dirty)
-        {
-            tracing::error!("checkpoint failed: {e}");
+        let mut st = self.0.state.lock();
+        if let Err(e) = self.flush_usage() {
+            tracing::warn!("Saving transfer usage: {e}");
+        }
+        let dirty: Vec<_> = st
+            .dirty
+            .iter()
+            .filter_map(|id| st.items.get(id).cloned())
+            .collect();
+        if dirty.is_empty() {
+            return;
+        }
+        match self.0.db.upsert_downloads(&dirty) {
+            Ok(()) => st.dirty.clear(),
+            Err(e) => tracing::error!("checkpoint failed, retrying: {e}"),
         }
     }
 
     async fn handle_outcome(&self, outcome: JobOutcome) {
         let id = outcome.id.clone();
-        self.0.state.lock().jobs.remove(&id);
+        let transition = self.0.lifecycle.lock();
+        {
+            let mut st = self.0.state.lock();
+            if !st.jobs.get(&id).is_some_and(|j| j.same_run(&outcome.job)) {
+                return;
+            }
+            st.jobs.remove(&id);
+        }
         platform_keep_awake(self);
         match outcome.result {
             jobs::JobResult::Completed { path, size } => {
                 let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                let alert = self.settings().monthly_alert_bytes;
                 self.with_item(&id, |i| {
+                    self.record_bytes(size.saturating_sub(i.downloaded), alert);
                     i.status = Status::Processing;
                     if let Some(name) = file_name {
                         i.file_name = name;
@@ -1519,11 +1593,41 @@ impl Core {
                     i.downloaded = size;
                     i.resume = None;
                 });
+                drop(transition);
                 let av = self.settings().antivirus;
-                let scan = crate::antivirus::scan(&av, &path).await;
+                let scan = if crate::antivirus::should_scan(&av, &path) {
+                    let Ok(_slot) = self.0.scans.acquire().await else {
+                        return;
+                    };
+                    crate::antivirus::scan(&av, &path).await
+                } else {
+                    crate::antivirus::ScanResult::Skipped
+                };
+                let _transition = self.0.lifecycle.lock();
+                if !self.item(&id).is_some_and(|i| {
+                    !i.trashed && i.status == Status::Processing && i.path() == path
+                }) {
+                    return;
+                }
                 let error = match &scan {
                     crate::antivirus::ScanResult::Infected { detail } => {
-                        Some(format!("Antivirus: threat detected\n{detail}"))
+                        let outcome = match crate::antivirus::quarantine(&path) {
+                            Ok(target) => {
+                                self.with_item(&id, |i| {
+                                    i.file_name = target
+                                        .file_name()
+                                        .unwrap_or_default()
+                                        .to_string_lossy()
+                                        .into_owned()
+                                });
+                                "file quarantined".to_string()
+                            }
+                            Err(e) => format!("could not quarantine file: {e}"),
+                        };
+                        Some(format!("Antivirus: threat detected, {outcome}\n{detail}"))
+                    }
+                    crate::antivirus::ScanResult::Error { detail } => {
+                        Some(format!("Antivirus: file unverified\n{detail}"))
                     }
                     _ => None,
                 };
@@ -1558,7 +1662,21 @@ impl Core {
                                 kind: "complete".into(),
                             });
                         }
-                        if s.downloads.auto_extract && Self::is_archive_path(&path) {
+                        // Fire matching Automation Rule webhook or default post-download webhook.
+                        let rule = crate::automation::evaluate_rules(
+                            &s.automation.rules,
+                            &crate::automation::RuleInput {
+                                url: &item.url,
+                                file_name: &item.file_name,
+                                size: item.size,
+                            },
+                        );
+                        if rule
+                            .as_ref()
+                            .and_then(|m| m.auto_extract)
+                            .unwrap_or(s.downloads.auto_extract)
+                            && Self::is_archive_path(&path)
+                        {
                             let core_clone = self.clone();
                             let archive_path = path.clone();
                             tokio::task::spawn_blocking(move || {
@@ -1570,16 +1688,7 @@ impl Core {
                                 }
                             });
                         }
-                        // Fire matching Automation Rule webhook or default post-download webhook.
-                        let rule_hook = crate::automation::evaluate_rules(
-                            &s.automation.rules,
-                            &crate::automation::RuleInput {
-                                url: &item.url,
-                                file_name: &item.file_name,
-                                size: item.size,
-                            },
-                        )
-                        .and_then(|m| m.webhook_url.map(|u| (m.rule_name, u)));
+                        let rule_hook = rule.and_then(|m| m.webhook_url.map(|u| (m.rule_name, u)));
                         let hook = rule_hook.or_else(|| {
                             (!s.automation.default_webhook_url.trim().is_empty()).then(|| {
                                 (
@@ -1669,11 +1778,6 @@ impl Core {
                 }
             }
         }
-        // Persist immediately: completion/failure must survive a crash right after.
-        let item = self.item(&id);
-        if let Some(item) = item {
-            let _ = self.0.db.upsert_download(&item);
-        }
     }
 
     // ----- torrent & clipboard ------------------------------------------------------------------
@@ -1701,11 +1805,7 @@ impl Core {
             })
             .await?;
         let s = self.settings();
-        let global = if s.downloads.speed_limiter_enabled {
-            s.downloads.speed_limit
-        } else {
-            0
-        };
+        let global = self.effective_limit(&s);
         let up = if s.downloads.upload_speed_limit > 0 {
             s.downloads.upload_speed_limit
         } else {
@@ -1900,18 +2000,42 @@ impl Core {
     /// Shut down for an app restart (in-app update): remember what was downloading or waiting
     /// in a queue, so [`Core::start`] continues it in the new version.
     pub async fn shutdown_for_restart(&self) {
+        if let Err(e) = self.prepare_restart().await {
+            tracing::error!("Saving restart state: {e}");
+        }
+        self.shutdown().await;
+    }
+
+    pub async fn prepare_restart(&self) -> Result<()> {
+        self.checkpoint().await;
+        // Check the write under the same lock as the snapshot, not after another progress tick.
+
         let running: Vec<(String, bool)> = {
-            let st = self.0.state.lock();
+            let mut st = self.0.state.lock();
+            let unsaved: Vec<_> = st
+                .dirty
+                .iter()
+                .filter_map(|id| st.items.get(id).cloned())
+                .collect();
+            if !unsaved.is_empty() {
+                self.0.db.upsert_downloads(&unsaved)?;
+                st.dirty.clear();
+            }
             st.items
                 .values()
                 .filter(|i| !i.trashed && (i.status.is_active() || i.status == Status::Queued))
                 .map(|i| (i.id.clone(), i.status == Status::Queued))
                 .collect()
         };
-        if let Ok(json) = serde_json::to_vec(&running) {
-            let _ = std::fs::write(self.0.data_dir.join(RESUME_FILE), json);
-        }
-        self.shutdown().await;
+        std::fs::write(
+            self.0.data_dir.join(RESUME_FILE),
+            serde_json::to_vec(&running)?,
+        )?;
+        Ok(())
+    }
+
+    pub fn cancel_restart(&self) -> Result<()> {
+        remove_path(&self.0.data_dir.join(RESUME_FILE), false)
     }
 
     fn resume_after_restart(&self) {
@@ -1978,8 +2102,8 @@ impl Core {
             .iter()
             .map(|i| {
                 serde_json::json!({
-                    "url": i.url, "fileName": i.file_name, "saveDir": i.save_dir, "category": i.category,
-                    "description": i.description, "referer": i.referer, "status": i.status, "size": i.size,
+                    "url": crate::privacy::public_url(&i.url), "fileName": i.file_name, "saveDir": i.save_dir, "category": i.category,
+                    "description": i.description, "referer": i.referer.as_deref().map(crate::privacy::public_url), "status": i.status, "size": i.size,
                     "checksum": i.checksum, "kind": i.kind,
                 })
             })
@@ -2031,9 +2155,7 @@ impl Core {
     }
 
     pub fn export_settings(&self) -> Result<String> {
-        Ok(serde_json::to_string_pretty(
-            &self.settings().redacted_for_storage(),
-        )?)
+        Ok(serde_json::to_string_pretty(&self.settings().for_export())?)
     }
 
     pub fn import_settings(&self, text: &str) -> Result<Settings> {
@@ -2126,7 +2248,7 @@ impl Core {
         let mut zip = zip::ZipWriter::new(file);
         let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
-        let mut settings = self.settings().redacted_for_storage();
+        let mut settings = self.settings().for_export();
         if self.0.secrets.has(crate::secrets::KEY_HF_TOKEN) {
             settings.hugging_face.token = "(set)".into();
         }
@@ -2142,7 +2264,7 @@ impl Core {
                 .map(|i| {
                     let host = url::Url::parse(&i.url).ok().and_then(|u| u.host_str().map(String::from));
                     serde_json::json!({"id": i.id, "kind": i.kind, "host": host, "status": i.status,
-                        "error": i.error, "size": i.size, "downloaded": i.downloaded, "resumable": i.resumable})
+                        "error": i.error.as_deref().map(redact_log_line), "size": i.size, "downloaded": i.downloaded, "resumable": i.resumable})
                 })
                 .collect()
         };
@@ -2159,19 +2281,9 @@ impl Core {
         }
         zip.start_file("system.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&info)?.as_bytes())?;
-        if let Ok(dir) = std::fs::read_dir(self.0.data_dir.join("logs")) {
-            for entry in dir.flatten() {
-                let path = entry.path();
-                if path.is_file()
-                    && let Ok(bytes) = std::fs::read(&path)
-                {
-                    zip.start_file(
-                        format!("logs/{}", entry.file_name().to_string_lossy()),
-                        opts,
-                    )?;
-                    zip.write_all(&bytes)?;
-                }
-            }
+        zip.start_file("logs/recent.log", opts)?;
+        for line in read_sanitized_log_tail(&self.0.data_dir.join("logs"), 500) {
+            writeln!(zip, "{line}")?;
         }
         zip.finish()?;
         Ok(())
@@ -2204,9 +2316,23 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-fn remove_item_files(item: &DownloadItem) {
-    let _ = std::fs::remove_file(item.path());
-    remove_partial_files(item);
+fn remove_path(path: &Path, directory: bool) -> Result<()> {
+    let r = if directory {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("Cannot remove {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn remove_item_files(item: &DownloadItem) -> Result<()> {
+    remove_path(&item.path(), false)?;
+    remove_partial_files(item)
 }
 
 /// What was running before a restart for an update (see [`Core::shutdown_for_restart`]).
@@ -2253,7 +2379,7 @@ fn resume_part_path(item: &DownloadItem) -> Option<PathBuf> {
 }
 
 /// The in-progress file, its sidecar directory and a video's temp folder.
-fn remove_partial_files(item: &DownloadItem) {
+fn remove_partial_files(item: &DownloadItem) -> Result<()> {
     if let Some(part) = resume_part_path(item) {
         // Only Jenzo's own partial files/folders (the path may come from an imported list).
         let name = part
@@ -2261,21 +2387,22 @@ fn remove_partial_files(item: &DownloadItem) {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         if name.ends_with(".jenzopart.d") && part.is_dir() {
-            let _ = std::fs::remove_dir_all(&part);
+            remove_path(&part, true)?;
         } else if name.ends_with(".jenzopart") {
-            let _ = std::fs::remove_file(&part);
+            remove_path(&part, false)?;
         }
     }
     let mut part = item.path().into_os_string();
     part.push(".jenzopart");
     let part = PathBuf::from(part);
-    let _ = std::fs::remove_file(&part);
+    remove_path(&part, false)?;
     let mut side = part.into_os_string();
     side.push(".d");
-    let _ = std::fs::remove_dir_all(PathBuf::from(side));
+    remove_path(&PathBuf::from(side), true)?;
     if item.kind == ItemKind::Video {
-        let _ = std::fs::remove_dir_all(jobs::video_temp_dir(item));
+        remove_path(&jobs::video_temp_dir(item), true)?;
     }
+    Ok(())
 }
 
 /// Sanitized, zero-secret health snapshot rendered in the in-app Diagnostics Center.
@@ -2322,7 +2449,7 @@ fn read_sanitized_log_tail(log_dir: &Path, max_lines: usize) -> Vec<String> {
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            if !p.is_file() {
+            if !e.file_type().ok()?.is_file() {
                 return None;
             }
             let m = e.metadata().ok()?.modified().ok()?;
@@ -2333,70 +2460,32 @@ fn read_sanitized_log_tail(log_dir: &Path, max_lines: usize) -> Vec<String> {
     let Some((_, latest)) = files.first() else {
         return Vec::new();
     };
-    let Ok(bytes) = std::fs::read(latest) else {
-        return Vec::new();
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(latest) else {
+        return vec![];
     };
-    // Read at most the final 64 KiB to keep diagnostics instant.
-    let slice = if bytes.len() > 65_536 {
-        &bytes[bytes.len() - 65_536..]
+    let Ok(meta) = file.metadata() else {
+        return vec![];
+    };
+    let start = meta.len().saturating_sub(65536);
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(start)).is_err()
+        || file.take(65536).read_to_end(&mut bytes).is_err()
+    {
+        return vec![];
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let text = if start > 0 {
+        text.split_once('\n').map_or("", |(_, s)| s)
     } else {
-        &bytes[..]
+        &text
     };
-    let text = String::from_utf8_lossy(slice);
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].iter().map(|l| redact_log_line(l)).collect()
 }
 
-fn redact_log_line(line: &str) -> String {
-    let mut out = line.to_string();
-    // Header-style secrets: redact everything following the header name + optional whitespace
-    // through end-of-line (covers multi-cookie `Cookie: a=1; b=2` and `Authorization: Bearer ...`).
-    for header in [
-        "Authorization:",
-        "authorization:",
-        "Proxy-Authorization:",
-        "proxy-authorization:",
-        "Cookie:",
-        "cookie:",
-        "Set-Cookie:",
-        "set-cookie:",
-    ] {
-        if let Some(pos) = out.find(header) {
-            let mut keep = pos + header.len();
-            while out
-                .as_bytes()
-                .get(keep)
-                .is_some_and(|b| *b == b' ' || *b == b'\t')
-            {
-                keep += 1;
-            }
-            if keep < out.len() {
-                out.replace_range(keep.., "[REDACTED]");
-            }
-        }
-    }
-    // Token-prefix secrets anywhere on the line.
-    for needle in ["Bearer ", "jdm_", "hf_"] {
-        while let Some(pos) = out.find(needle) {
-            let keep = pos + needle.len();
-            let rest = &out[keep..];
-            if rest.starts_with("[REDACTED]") {
-                break;
-            }
-            let end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '}' | ';'))
-                .map(|i| keep + i)
-                .unwrap_or(out.len());
-            if end > keep {
-                out.replace_range(keep..end, "[REDACTED]");
-            } else {
-                break;
-            }
-        }
-    }
-    out
-}
+use crate::privacy::redact_log_line;
 
 /// Extract trackers from a torrent item's magnet URL (`&tr=...`) and any boosted trackers stored in `request`.
 fn extract_item_trackers(item: &DownloadItem) -> Vec<String> {

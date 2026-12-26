@@ -74,3 +74,7 @@ Anyone can independently reproduce JDM's privacy guarantees on a fresh profile:
    cargo test -p jenzo-core
    npm ci --prefix extension && npm run build --prefix extension && npm test --prefix extension
    ```
+
+## Optional companion and local history
+
+JDM stores monthly payload totals for up to 24 months. The manual library scan reads local regular files to calculate SHA-256. The desktop Local API stays on loopback. The separate Node companion can explicitly serve a short-lived HTTPS phone session on a selected private IPv4 address. A paired phone sees file names, sizes, progress and status, and can submit links. See [the companion guide](tools/jenzo/README.md) for permissions, certificate requirements and shutdown.

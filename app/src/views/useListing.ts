@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { t } from "../lib/i18n";
 import { matchesFilter } from "../lib/present";
@@ -14,7 +15,20 @@ export function listIds(s: AppState, filter: StatusFilter, mode?: AppMode): stri
 export function useVisibleIds(): string[] {
   const filter = useUi((s) => s.filter);
   const appMode = useUi((s) => s.appMode);
-  return useApp(useShallow((s) => listIds(s, filter, appMode)));
+  const select = useMemo(() => {
+    let last: AppState | undefined;
+    let ids: string[] = [];
+    return (s: AppState) => {
+      const live = filter !== "all" || ["speed", "eta", "progress"].includes(s.sort.key);
+      if (last?.items !== s.items || last.view !== s.view || last.search !== s.search ||
+          last.sort !== s.sort || (live && last.progress !== s.progress)) {
+        ids = listIds(s, filter, appMode);
+        last = s;
+      }
+      return ids;
+    };
+  }, [filter, appMode]);
+  return useApp(useShallow(select));
 }
 
 /** Title for the current sidebar view. */

@@ -284,6 +284,10 @@ export interface SmartRouteRule {
 }
 
 export interface Settings {
+  lowResource?: boolean;
+  smartPriority?: boolean;
+  monthlyAlertBytes?: number;
+  networkLimits?: Record<string, number>;
   general: {
     launchAtStartup: boolean;
     startMinimized: boolean;
@@ -499,6 +503,7 @@ export interface Bootstrap {
 }
 
 export type CoreEvent =
+  | { type: "snapshot"; payload: Bootstrap }
   | { type: "itemsAdded"; payload: DownloadItem[] }
   | { type: "itemUpdated"; payload: DownloadItem }
   | { type: "itemsRemoved"; payload: string[] }

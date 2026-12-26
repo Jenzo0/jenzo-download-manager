@@ -298,6 +298,9 @@ fn main() {
             commands::automation_logs,
             commands::poll_rss_feeds_now,
             commands::diagnostics_snapshot,
+            commands::model_hardware,
+            commands::monthly_usage,
+            commands::check_library,
             commands::update_torrent_files,
             updates::check_update,
             updates::install_update,
@@ -547,7 +550,18 @@ fn spawn_event_forwarder(app: AppHandle, core: Core) {
                     // The windows missed events, perhaps a download that finished (#41): they get
                     // the whole list again (stopped downloads drop their live progress).
                     tracing::warn!("the windows missed {n} events; sending them the list again");
-                    let _ = app.emit("core", &CoreEvent::ItemsAdded(core.bootstrap().items));
+                    rx = core.subscribe();
+                    let snapshot = core.bootstrap();
+                    opened_progress.retain(|id| {
+                        snapshot
+                            .items
+                            .iter()
+                            .any(|i| i.id == *id && i.status.is_active())
+                    });
+                    let _ = app.emit(
+                        "core",
+                        serde_json::json!({"type":"snapshot","payload":snapshot}),
+                    );
                     continue;
                 }
                 Err(_) => break,

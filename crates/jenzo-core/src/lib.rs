@@ -14,6 +14,7 @@ pub mod clipboard;
 pub mod db;
 pub mod events;
 pub mod grabber;
+pub mod hardware;
 pub mod huggingface;
 pub mod ipc;
 pub mod manager;
@@ -36,3 +37,5 @@ pub use manager::DiagnosticsSnapshot;
 pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+mod privacy;

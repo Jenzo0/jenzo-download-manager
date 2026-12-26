@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jenzo Remote</title>
+<h1>Jenzo Remote</h1>
+<form id="pair"><label>Pairing code <input name="code" inputmode="numeric" required pattern="[0-9]{8}"></label><button>Pair</button></form>
+<section id="controls" hidden>
+<form id="add"><label>Download URL <input name="url" type="url" required></label><button>Send for review</button></form>
+<label id="qr" hidden>Scan QR image <input id="image" type="file" accept="image/*" capture="environment"></label>
+<p><button id="refresh">Refresh downloads</button></p>
+<ul id="items"></ul></section>
+<p role="status" id="notice"></p><script src="/phone.js"></script></html>

@@ -11,6 +11,10 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub low_resource: bool,
+    pub smart_priority: bool,
+    pub monthly_alert_bytes: u64,
+    pub network_limits: BTreeMap<String, u64>,
     pub general: General,
     pub appearance: Appearance,
     pub downloads: Downloads,
@@ -582,6 +586,19 @@ impl Settings {
 
     /// Copy safe to persist in SQLite or export to a settings file: all secrets are cleared
     /// (they live exclusively in [`crate::secrets::SecretStore`]).
+    pub fn for_export(&self) -> Settings {
+        let mut s = self.redacted_for_storage();
+        s.local_api.tokens.clear();
+        s.automation.default_webhook_url.clear();
+        s.automation.rss_feeds.clear();
+        for rule in &mut s.automation.rules {
+            rule.webhook_url = None;
+        }
+        s.antivirus.args.clear();
+        s.antivirus.enabled = false;
+        s
+    }
+
     pub fn redacted_for_storage(&self) -> Settings {
         let mut s = self.clone();
         s.hugging_face.token.clear();

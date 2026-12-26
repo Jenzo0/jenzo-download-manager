@@ -30,9 +30,7 @@ pub struct NetworkInterfaceInfo {
 ///
 /// Non-loopback interfaces are returned before loopback interfaces, sorted by name.
 pub fn list_network_interfaces() -> Vec<NetworkInterfaceInfo> {
-    let Ok(ifaces) = NetworkInterface::show() else {
-        return Vec::new();
-    };
+    let ifaces = NetworkInterface::show().unwrap_or_default();
     let mut out = Vec::new();
     for iface in ifaces {
         let mut ipv4 = Vec::new();
@@ -56,6 +54,15 @@ pub fn list_network_interfaces() -> Vec<NetworkInterfaceInfo> {
             ipv4,
             ipv6,
             is_loopback,
+        });
+    }
+    // Sandboxed Linux may allow loopback but deny interface enumeration.
+    if out.is_empty() && std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).is_ok() {
+        out.push(NetworkInterfaceInfo {
+            name: "127.0.0.1".into(),
+            ipv4: vec![Ipv4Addr::LOCALHOST],
+            ipv6: vec![],
+            is_loopback: true,
         });
     }
     out.sort_by(|a, b| {

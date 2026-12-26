@@ -50,3 +50,10 @@ describe("live progress (#41)", () => {
     expect(useApp.getState().items.a.status).toBe("completed");
   });
 });
+
+it("ignores ticks for removed downloads and clears the selection anchor", () => {
+  useApp.setState({ items: { a: item("downloading") }, selection: ["a"], anchor: "a", progress: {} });
+  handleEvent({ type: "itemsRemoved", payload: ["a"] });
+  handleEvent({ type: "progress", payload: [progress(25)] });
+  expect(useApp.getState()).toMatchObject({ items: {}, progress: {}, anchor: null, selection: [] });
+});

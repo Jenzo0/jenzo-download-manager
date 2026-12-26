@@ -58,11 +58,13 @@ impl Core {
         let cats = {
             let mut st = self.0.state.lock();
             st.categories.retain(|c| c.id != id);
-            for item in st.items.values_mut().filter(|i| i.category == id) {
-                item.category = crate::categories::OTHER.into();
-            }
             st.categories.clone()
         };
+        for i in self.items().into_iter().filter(|i| i.category == id) {
+            self.with_item(&i.id, |item| {
+                item.category = crate::categories::OTHER.into()
+            });
+        }
         self.emit(CoreEvent::CategoriesChanged(cats.clone()));
         Ok(cats)
     }
@@ -342,7 +344,17 @@ impl Core {
                             && !i.trashed
                     })
                     .collect();
-                waiting.sort_by_key(|i| i.position);
+                waiting.sort_by_key(|i| {
+                    let remaining = if st.settings.smart_priority
+                        && now_ms().saturating_sub(i.added_at) < 1_800_000
+                    {
+                        i.size
+                            .map_or(u64::MAX, |size| size.saturating_sub(i.downloaded))
+                    } else {
+                        0
+                    };
+                    (remaining, i.position)
+                });
                 out.extend(waiting.into_iter().take(free).map(|i| i.id.clone()));
             }
             out

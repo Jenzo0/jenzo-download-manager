@@ -1464,3 +1464,112 @@ async fn a_hugging_face_model_downloads_into_its_queue() {
     .await;
     core.shutdown().await;
 }
+
+#[tokio::test]
+async fn failed_write_is_retried_after_database_recovers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let item = core
+        .add_items(
+            vec![NewItem {
+                url: "https://example.org/test.bin?token=sensitive".into(),
+                ..Default::default()
+            }],
+            StartMode::Later,
+        )
+        .unwrap()
+        .remove(0);
+    assert!(!core.export_list().unwrap().contains("sensitive"));
+    let db = rusqlite::Connection::open(tmp.path().join("data/jenzo.db")).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_insert BEFORE INSERT ON downloads BEGIN SELECT RAISE(FAIL,'test failure'); END; CREATE TRIGGER fail_update BEFORE UPDATE ON downloads BEGIN SELECT RAISE(FAIL,'test failure'); END;").unwrap();
+    core.update_item(
+        &item.id,
+        jenzo_core::manager::ItemPatch {
+            description: Some("retained".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    core.checkpoint().await;
+    db.execute_batch("DROP TRIGGER fail_insert; DROP TRIGGER fail_update;")
+        .unwrap();
+    core.checkpoint().await;
+    let description: String = db
+        .query_row(
+            "SELECT description FROM downloads WHERE id=?1",
+            [item.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(description, "retained");
+}
+
+#[tokio::test]
+async fn scanner_failure_blocks_completion_and_concurrent_start_is_idempotent() {
+    let server = TestServer::start(ServerConfig::default()).await.unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    core.update_settings(&serde_json::json!({"antivirus":{"enabled":true,"kind":"custom","command":tmp.path().join("missing-scanner"),"args":"{file}","extensions":[]}})).unwrap();
+    let id = core
+        .add_items(
+            vec![NewItem {
+                url: server.url("/file/scan.bin?size=65536"),
+                ..Default::default()
+            }],
+            StartMode::Later,
+        )
+        .unwrap()
+        .remove(0)
+        .id;
+    let mut rx = core.subscribe();
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::scope(|group| {
+        for _ in 0..8 {
+            group.spawn(|| {
+                let _guard = runtime.enter();
+                core.start_items(std::slice::from_ref(&id));
+            });
+        }
+    });
+    assert_eq!(core.active_count(), 1);
+    let mut starts = 0;
+    wait_event(&mut rx, 20, |e| match e {
+        CoreEvent::ItemUpdated(i) if i.status == Status::Connecting => {
+            starts += 1;
+            None
+        }
+        CoreEvent::Completed(_) => panic!("scanner failure reported success"),
+        CoreEvent::Failed(i) => {
+            assert!(i.error.as_deref().unwrap().contains("unverified"));
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    assert!(starts >= 1);
+    assert_eq!(core.item(&id).unwrap().status, Status::Failed);
+}
+
+#[tokio::test]
+async fn failed_file_cleanup_keeps_the_list_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let core = core_in(tmp.path()).await;
+    let item = core
+        .add_items(
+            vec![NewItem {
+                url: "https://example.org/test.bin".into(),
+                ..Default::default()
+            }],
+            StartMode::Later,
+        )
+        .unwrap()
+        .remove(0);
+    std::fs::create_dir_all(item.path()).unwrap();
+    assert!(
+        core.delete_items(std::slice::from_ref(&item.id), true, true)
+            .await
+            .is_err()
+    );
+    assert!(core.item(&item.id).is_some());
+    assert!(item.path().is_dir());
+}

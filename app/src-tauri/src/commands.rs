@@ -551,7 +551,7 @@ pub async fn update_item(
     id: String,
     patch: ItemPatch,
 ) -> CmdResult<DownloadItem> {
-    core.update_item(&id, patch).map_err(err)
+    core.checked_update(&id, patch).await.map_err(err)
 }
 
 #[tauri::command]
@@ -562,6 +562,9 @@ pub async fn item_details(core: State<'_, Core>, id: String) -> CmdResult<Option
 #[tauri::command]
 pub async fn open_item(core: State<'_, Core>, app: AppHandle, id: String) -> CmdResult<()> {
     let item = core.item(&id).ok_or("unknown item")?;
+    if item.status != Status::Completed || item.trashed {
+        return Err("Only completed downloads can be opened".into());
+    }
     app.opener()
         .open_path(item.path().to_string_lossy(), None::<&str>)
         .map_err(err)
@@ -570,6 +573,9 @@ pub async fn open_item(core: State<'_, Core>, app: AppHandle, id: String) -> Cmd
 #[tauri::command]
 pub async fn open_with_item(core: State<'_, Core>, app: AppHandle, id: String) -> CmdResult<()> {
     let item = core.item(&id).ok_or("unknown item")?;
+    if item.status != Status::Completed || item.trashed {
+        return Err("Only completed downloads can be opened".into());
+    }
     let path = item.path();
     if !path.exists() {
         return Err("The file isn’t there any more".into());
@@ -1204,6 +1210,24 @@ pub async fn update_torrent_files(
     only_files: Vec<usize>,
 ) -> CmdResult<()> {
     core.update_torrent_files(&id, only_files)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub async fn model_hardware() -> serde_json::Value {
+    jenzo_core::hardware::capacities().await
+}
+
+#[tauri::command]
+pub async fn monthly_usage(core: State<'_, Core>) -> std::collections::BTreeMap<String, u64> {
+    core.monthly_usage()
+}
+
+#[tauri::command]
+pub async fn check_library(core: State<'_, Core>) -> CmdResult<Vec<serde_json::Value>> {
+    let core = core.inner().clone();
+    tokio::task::spawn_blocking(move || core.library_report())
         .await
         .map_err(err)
 }

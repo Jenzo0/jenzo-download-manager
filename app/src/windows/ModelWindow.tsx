@@ -1,3 +1,4 @@
+import { type Hardware, memoryHint } from "../lib/capacity";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Checkbox, TextField } from "../components/Controls";
 import { openMenuAt } from "../components/MenuHost";
@@ -45,6 +46,8 @@ function problemText(code: string): string {
  * after another in the "Hugging Face" queue, each with many connections and checked by SHA-256.
  */
 export default function ModelWindow({ source }: { source: string }) {
+  const [hardware, setHardware] = useState<Hardware>();
+  useEffect(() => { void api.modelHardware().then(setHardware).catch(() => {}); }, []);
   const queues = useApp((s) => s.queues);
   const [ctx, setCtx] = useState<HfContext | null>(null);
   const [query, setQuery] = useState(source);
@@ -345,7 +348,7 @@ export default function ModelWindow({ source }: { source: string }) {
                   </button>
                 </div>
               </div>
-              <div className="big tnum">
+              <div className="big tnum" data-tip={memoryHint(hardware, size)}>
                 {formatBytes(size)}
                 <small className={lowSpace ? "text-danger" : undefined}>{free != null ? t("{size} free", { size: formatBytes(free) }) : ""}</small>
               </div>
@@ -356,7 +359,7 @@ export default function ModelWindow({ source }: { source: string }) {
                 <span className="field__label">{t("Version")}</span>
                 <div className="hf-chips" role="radiogroup" aria-label={t("Version")}>
                   {variants.map((v) => (
-                    <button key={v.label} type="button" role="radio" aria-checked={variant === v.label} className={`hf-chip${variant === v.label ? " on" : ""}`} onClick={() => pickVariant(v.label)}>
+                    <button key={v.label} data-tip={memoryHint(hardware, v.size)} type="button" role="radio" aria-checked={variant === v.label} className={`hf-chip${variant === v.label ? " on" : ""}`} onClick={() => pickVariant(v.label)}>
                       <b>{v.label}</b>
                       <span className="tnum">{formatBytes(v.size)}</span>
                       {v.label === repo.suggestion.variant && <span className="hf-chip__star" data-tip={t("Recommended: a good balance of size and quality")}>★</span>}

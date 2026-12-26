@@ -338,6 +338,9 @@ export const api = {
   extractArchive: (path: string, destDir?: string) => invoke<string>("extract_archive", { path, destDir: destDir ?? null }),
   boostTorrentTrackers: (id: string) => invoke<number>("boost_torrent_trackers", { id }),
   updateTorrentFiles: (id: string, onlyFiles: number[]) => invoke<void>("update_torrent_files", { id, onlyFiles }),
+  modelHardware: () => invoke<import("./capacity").Hardware>("model_hardware"),
+  monthlyUsage: () => invoke<Record<string, number>>("monthly_usage"),
+  checkLibrary: () => invoke<Array<{id: string; fileName: string; issue?: string; duplicateOf?: string; checkpointValid?: boolean}>>("check_library"),
   diagnosticsSnapshot: () => invoke<DiagnosticsSnapshot>("diagnostics_snapshot"),
   localApiStatus: () => invoke<LocalApiStatus>("local_api_status"),
   createApiToken: (name: string, scopes: string[], writeDiscovery = false) =>

@@ -4,6 +4,14 @@ All notable features and changes for **Jenzo Download Manager** are documented i
 
 ---
 
+## [1.1.0] — 2026-12-26
+
+- Retry failed SQLite saves, serialize download starts and disregard stale job results. Rebuild the window state after missed events.
+- Report failed scans and installer launch errors. Limit antivirus concurrency and runtime. Keep detected files under a random quarantine name when the filesystem permits.
+- Verify HTTP replacement links against saved transfer metadata. Check completed files for missing entries, size mismatches and SHA-256 duplicates.
+- Add model memory hints, opt-in queue prioritization, monthly payload alerts, interface limits and low-resource mode. Use the existing search field for commands.
+- Add optional Node tools for encrypted exports, scoped workflows, one-device HTTPS pairing and QR image input.
+
 ## [1.0.3] — 2026-12-13
 
 ### 🔒 Supply-Chain & Dependency Remediation

@@ -47,11 +47,11 @@ export function Modal({ open, onClose, title, icon, width = 480, height, footer,
       onClose();
     }
     if (e.key === "Tab" && ref.current) {
-      const nodes = ref.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])');
-      if (!nodes.length) return;
+      const nodes = Array.from(ref.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])')).filter((n) => n.tabIndex >= 0 && !n.matches(":disabled") && !n.closest("[inert]") && n.getClientRects().length > 0);
+      if (!nodes.length) { e.preventDefault(); ref.current.focus(); return; }
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
         last.focus();
         e.preventDefault();
       } else if (!e.shiftKey && document.activeElement === last) {

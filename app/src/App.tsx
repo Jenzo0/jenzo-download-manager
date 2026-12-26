@@ -65,8 +65,20 @@ export function App() {
   useEffect(() => {
     const on = () => setRoute(parseRoute(location.hash));
     window.addEventListener("hashchange", on);
-    void attempt(useApp.getState().init(), t("JDM could not start")).then(applyPreviewParams);
-    return () => window.removeEventListener("hashchange", on);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = async (retries: number) => {
+      try {
+        await useApp.getState().init();
+        if (!cancelled) applyPreviewParams();
+      } catch (error) {
+        if (cancelled) return;
+        if (retries) timer = setTimeout(() => void start(retries - 1), 1000);
+        else void attempt(Promise.reject(error), t("JDM could not start"));
+      }
+    };
+    void start(2);
+    return () => { cancelled = true; clearTimeout(timer); window.removeEventListener("hashchange", on); };
   }, []);
 
   useEffect(() => {

@@ -125,7 +125,7 @@ impl PublicDownloadItem {
     fn from_item(d: &DownloadItem, speed: u64) -> Self {
         Self {
             id: d.id.clone(),
-            url: d.url.clone(),
+            url: crate::privacy::public_url(&d.url),
             file_name: d.file_name.clone(),
             save_dir: d.save_dir.clone(),
             size: d.size,
@@ -136,7 +136,7 @@ impl PublicDownloadItem {
             queue_id: d.queue_id.clone(),
             added_at: d.added_at,
             finished_at: d.finished_at,
-            error: d.error.clone(),
+            error: d.error.as_deref().map(crate::privacy::redact_log_line),
         }
     }
 }
@@ -240,6 +240,8 @@ impl LocalApiServer {
             .route("/api/v1/health", get(health))
             .route("/api/v1/openapi.json", get(openapi))
             .route("/api/v1/stats", get(stats))
+            .route("/api/v1/usage", get(usage))
+            .route("/api/v1/library", get(library))
             .route("/api/v1/downloads", get(list_downloads).post(add_download))
             .route("/api/v1/downloads/metalink", post(add_metalink))
             .route(
@@ -751,6 +753,22 @@ async fn delete_download(
     Ok(Json(serde_json::json!({ "ok": true, "id": id })))
 }
 
+async fn usage(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<serde_json::Value> {
+    authorize(&state, &headers, ApiScope::Read)?;
+    Ok(Json(serde_json::json!(state.core.monthly_usage())))
+}
+
+async fn library(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> ApiResult<Vec<serde_json::Value>> {
+    authorize(&state, &headers, ApiScope::Admin)?;
+    let rows = tokio::task::spawn_blocking(move || state.core.library_report())
+        .await
+        .map_err(|_| api_err(StatusCode::INTERNAL_SERVER_ERROR, "Library scan failed"))?;
+    Ok(Json(rows))
+}
+
 async fn list_queues(State(state): State<ApiState>, headers: HeaderMap) -> ApiResult<Vec<Queue>> {
     authorize(&state, &headers, ApiScope::Read)?;
     Ok(Json(state.core.queues()))
@@ -945,6 +963,8 @@ pub fn openapi_spec(port: u16) -> serde_json::Value {
         "paths": {
             "/api/v1/health": { "get": { "summary": "API health check (scope: read)" } },
             "/api/v1/openapi.json": { "get": { "summary": "OpenAPI 3.1.0 specification (scope: read)" } },
+            "/api/v1/library":{"get":{"summary":"SHA-256 library and recovery report (admin)"}},
+            "/api/v1/usage":{"get":{"summary":"Monthly payload bytes (read)"}},
             "/api/v1/stats": { "get": { "summary": "Aggregate transfer statistics (scope: read)" } },
             "/api/v1/downloads": {
                 "get": { "summary": "List sanitized downloads (scope: read)" },

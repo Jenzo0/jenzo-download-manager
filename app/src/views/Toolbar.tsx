@@ -184,6 +184,12 @@ function SearchBox() {
         aria-label={placeholder}
         onChange={(e) => useApp.getState().setSearch(e.target.value)}
         onKeyDown={(e) => {
+          if (e.key === "Enter" && search.startsWith(">") && ref.current) {
+            const anchor = ref.current;
+            e.preventDefault();
+            useApp.getState().setSearch("");
+            void import("./commands").then(({ commandMenu }) => commandMenu(anchor, search.slice(1)));
+          }
           if (e.key === "Escape") {
             useApp.getState().setSearch("");
             ref.current?.blur();

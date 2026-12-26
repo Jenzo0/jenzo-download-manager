@@ -75,22 +75,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   init: async () => {
     if (get().ready) return;
-    const [boot, native]: [Bootstrap, boolean] = await Promise.all([api.bootstrap(), api.nativeMaterial().catch(() => true)]);
-    nativeMaterial = native;
-    const items: Record<string, DownloadItem> = {};
-    for (const i of boot.items) items[i.id] = i;
-    set({
-      ready: true,
-      version: boot.version,
-      dataDir: boot.dataDir,
-      items,
-      categories: boot.categories,
-      queues: boot.queues,
-      settings: boot.settings,
-      grabberProjects: boot.grabberProjects,
-    });
-    applyAppearance(boot.settings);
-    await onCoreEvent(handleEvent);
+    startup ??= initialize().finally(() => { startup = undefined; });
+    await startup;
   },
 
   setView: (view) => set({ view, selection: [], anchor: null }),
@@ -106,12 +92,48 @@ export const useApp = create<AppState>((set, get) => ({
   },
 }));
 
+let startup: Promise<void> | undefined;
+
+async function initialize() {
+  const pending: CoreEvent[] = [];
+  let listening = false;
+  const off = await onCoreEvent((event) => {
+    if (listening) handleEvent(event);
+    else pending.push(event);
+  });
+  try {
+    const [boot, native] = await Promise.all([api.bootstrap(), api.nativeMaterial().catch(() => true)]);
+    nativeMaterial = native;
+    replaceSnapshot(boot);
+    for (const event of pending) handleEvent(event);
+    listening = true;
+    useApp.setState({ ready: true });
+  } catch (error) {
+    off();
+    throw error;
+  }
+}
+
+export function replaceSnapshot(boot: Bootstrap) {
+  const items = Object.fromEntries(boot.items.map((item) => [item.id, item]));
+  const state = useApp.getState();
+  useApp.setState({
+    version: boot.version, dataDir: boot.dataDir, items,
+    progress: {}, queues: boot.queues, categories: boot.categories,
+    settings: boot.settings, grabberProjects: boot.grabberProjects,
+    selection: state.selection.filter((id) => Object.hasOwn(items, id)),
+    anchor: state.anchor && Object.hasOwn(items, state.anchor) ? state.anchor : null,
+  });
+  applyAppearance(boot.settings);
+}
+
 export function handleEvent(e: CoreEvent) {
   const st = useApp.getState();
   switch (e.type) {
+    case "snapshot":
+      replaceSnapshot(e.payload);
+      break;
     case "itemsAdded": {
-      // Also the whole list again after the window missed events (see main.rs): live progress
-      // of a download that has stopped meanwhile goes.
       const items = { ...st.items };
       const progress = { ...st.progress };
       let addedTorrent = false;
@@ -146,7 +168,7 @@ export function handleEvent(e: CoreEvent) {
         delete items[id];
         delete progress[id];
       }
-      useApp.setState({ items, progress, selection: st.selection.filter((s) => !e.payload.includes(s)) });
+      useApp.setState({ items, progress, selection: st.selection.filter((s) => !e.payload.includes(s)), anchor: st.anchor && e.payload.includes(st.anchor) ? null : st.anchor });
       break;
     }
     case "progress": {
@@ -156,7 +178,7 @@ export function handleEvent(e: CoreEvent) {
       const progress = { ...st.progress };
       for (const p of e.payload) {
         const item = st.items[p.id];
-        if (!item || isActive(item.status)) progress[p.id] = p;
+        if (item && isActive(item.status)) progress[p.id] = p;
       }
       useApp.setState({ progress });
       break;

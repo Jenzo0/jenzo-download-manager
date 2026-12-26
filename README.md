@@ -2,7 +2,7 @@
   <img src="assets/brand/png/app-icon-256.png" width="128" alt="Jenzo Download Manager (JDM)">
 </p>
 
-<h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.0.3</h1>
+<h1 align="center">Jenzo Download Manager (JDM & JTM) — v1.1.0</h1>
 
 <p align="center">
   <b>Open-Source IDM &amp; aria2 Alternative — Ultra-Fast 32-Connection Download Accelerator, BitTorrent Client (JTM), 8K Video Grabber, AI Model Hub (Hugging Face &amp; Ollama), CLI &amp; MCP Server.</b><br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.0.3" src="https://img.shields.io/badge/release-v1.0.3-7c78ff?style=for-the-badge&logo=github"></a>
+  <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Version 1.1.0" src="https://img.shields.io/badge/release-v1.1.0-7c78ff?style=for-the-badge&logo=github"></a>
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases"><img alt="GitHub Downloads" src="https://img.shields.io/github/downloads/Jenzo0/jenzo-download-manager/total?style=for-the-badge&color=2fcbe6&logo=github"></a>
   <a href="https://github.com/Jenzo0/jenzo-download-manager/releases/latest"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-00e5ff?style=for-the-badge&logo=windows"></a>
   <a href="Cargo.toml"><img alt="Built with Rust & Tauri" src="https://img.shields.io/badge/engine-Rust%20%2B%20Tauri%20v2-ff6b4a?style=for-the-badge&logo=rust"></a>
@@ -281,13 +281,34 @@ flowchart LR
 
 ---
 
-## ✨ Highlights in `v1.0.3`
+## ✨ Highlights in `v1.1.0`
 
-- **🔒 Engine-Layer SSRF, DNS-Rebinding & Supply-Chain Hardening:** Connect-time `SsrfGuardResolver` and `SsrfPolicy` inside `jenzo-engine` covering redirects, mirrors, HLS/DASH manifests & AES-128 key URIs, Ollama/AI registries, Local API, MCP, and RSS/Atom feeds (`automation.allowPrivateRss`); immediate legacy portable-vault migration to `JDMV1`; SHA-pinned GitHub Actions; Dependabot; and a **CycloneDX SBOM (`jenzo-sbom.cdx.json`)** on every release.
-- **⚡ Adaptive Engine & Thin-LTO Releases:** Deterministic adaptive connection scaling, EWMA latency/throughput-ranked mirrors, pure-Rust Metalink v3/v4 import, optional network interface binding, streaming **BLAKE3 / SHA-512 / SHA-256** verification, and Thin-LTO (`[profile.dist]`) CI release builds.
-- **🧲 JTM BitTorrent Engine:** Live swarm telemetry (`live`/`seen`/`connecting`/`TCP`/`uTP`), per-file progress bars and selective downloads, one-click Tracker Booster, configurable listen port, UPnP port forwarding, and DHT controls.
-- **🤖 AI Model Center, Automation, CLI & Safe MCP:** Native Hugging Face, Ollama Registry, and GitHub Releases model downloads, multi-condition routing rules, RSS/Atom auto-downloads, opt-in localhost REST/SSE/OpenAPI 3.1 API, standalone **`jdm`** CLI, and safe **`jdm mcp`** stdio server.
-- **🎨 Self-Hosted Arabic Typography & True AMOLED UI:** Bundled **Noto Sans Arabic Variable** alongside Inter and JetBrains Mono (SIL OFL 1.1), Liquid Glass / Dark / Light / **AMOLED** themes, **English & Arabic (full RTL)**, in-app zero-secret **Diagnostics Center**, and MV3 extensions with domain-level cookie privacy policies.
+- Retry failed SQLite saves, serialize download starts and disregard stale job results. Rebuild the window state after missed events.
+- Report failed scans and installer launch errors. Limit antivirus concurrency and runtime. Keep detected files under a random quarantine name when the filesystem permits.
+- Verify HTTP replacement links against saved transfer metadata. Check completed files for missing entries, size mismatches and SHA-256 duplicates.
+- Add model memory hints, opt-in queue prioritization, monthly payload alerts, interface limits and low-resource mode. Use the existing search field for commands.
+- Add optional Node tools for encrypted exports, scoped workflows, one-device HTTPS pairing and QR image input.
+
+### Use the new features
+
+Press **Ctrl+K**, type a command beginning with `>`, press Enter and pick a result from the existing menu. Regular searches continue to filter downloads.
+
+| Search input | Action |
+|---|---|
+| `>connection`, `>scheduler`, `>browser` | Open a settings section or run the guided integration check. A partial word such as `>connection` works. |
+| `>check download` | Scan completed regular files and stored HTTP checkpoints. Files are read locally. Directories are skipped. Large libraries may take time. |
+| `>recovery` | Show failed items in the current workspace. Pause before using Refresh download address. Size, range and available validators must match for HTTP checkpoints. |
+| `>monthly`, `>quota 100` | Show up to 24 local calendar months or notify when payload reaches 100 GiB. Use `>quota 0` to disable alerts. Counts exclude protocol overhead and are estimates, not ISP billing records. |
+| `>profile 2048` | Save a 2 MiB/s limit for the interface selected in Connection. Choose an interface first. A bandwidth schedule takes precedence. A value of 0 allows unlimited bandwidth. |
+| `>low resource` | Toggle 1 Hz updates and cap new HTTP transfers at four connections. |
+| `>smart priority` | Prefer smaller remaining transfers. Waiting items older than 30 minutes get priority in queue order. |
+| `>` followed by part of a filename | Open details for a matching item. |
+
+In the model window, hover over a variant or selection size to see local memory estimates at 2K and 8K context. These use file size, runtime overhead and an assumed 128 KiB/token cache. Hardware reporting depends on OS support and GPU tools. The estimate does not guarantee a fit.
+
+The local CLI adds `jdm usage` (read scope) and `jdm library` (admin scope). See the [companion guide](tools/jenzo/README.md) for encrypted backup and restoration of exported JSON, workflows, the Node SDK, phone pairing and QR import. These require Node.js 22+ and explicit setup. LAN operation requires a trusted certificate.
+
+Exported URLs omit credentials, query strings and fragments. Keep original links separately for services requiring signed addresses. API consumers should use item IDs. Review diagnostic files before sharing. A quarantine rename leaves the file on disk and does not provide OS-level isolation.
 
 See [CHANGELOG.md](CHANGELOG.md) for the complete feature list.
 
@@ -295,19 +316,19 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete feature list.
 
 ## ⬇ Download & Installation
 
-Every package is published on the **[GitHub Releases page](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)** — this repository contains **source code only**.
+Find published packages on the **[GitHub Releases page](https://github.com/Jenzo0/jenzo-download-manager/releases/latest)** — this repository contains **source code only**.
 Windows, Linux and macOS packages are built automatically by [GitHub Actions](.github/workflows/release.yml) from this exact source.
 
-| Platform | Package (`v1.0.3`) | Notes |
+| Platform | Package (`v1.1.0`) | Notes |
 | :--- | :--- | :--- |
-| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.0.3_x64-setup.exe` | **Recommended.** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
-| 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.0.3_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
-| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.0.3-windows-x64-portable.zip` | **No install** — unzip and run `jenzo.exe` (includes `jdm.exe` CLI & extensions; settings stay in `./data`). |
-| 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.0.3_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
-| 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.0.3_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
-| 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.0.3-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
-| 🍎 **macOS 11+ Apple Silicon (M1–M4)** | `Jenzo.Download.Manager_1.0.3_aarch64.dmg` | Drag to *Applications*. The browser extension is inside the DMG. |
-| 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.0.3_x64.dmg` | Same as above, for Intel Macs. |
+| 🪟 **Windows 10/11 (`x64`)** | `Jenzo.Download.Manager_1.1.0_x64-setup.exe` | **Recommended.** NSIS installer — registers the native browser host, shortcuts and uninstaller. |
+| 🪟 **Windows (`x64`)** | `Jenzo.Download.Manager_1.1.0_x64_en-US.msi` | MSI package for managed / enterprise deployment. |
+| 🪟 **Windows Portable (`x64`)** | `Jenzo-1.1.0-windows-x64-portable.zip` | **No install** — unzip and run `jenzo.exe` (includes `jdm.exe` CLI & extensions; settings stay in `./data`). |
+| 🐧 **Linux (`x86_64`)** | `Jenzo.Download.Manager_1.1.0_amd64.AppImage` | Runs on most distributions: `chmod +x` and launch. |
+| 🐧 **Debian / Ubuntu / Mint** | `Jenzo.Download.Manager_1.1.0_amd64.deb` | `sudo apt install ./Jenzo*.deb` (pulls in `ffmpeg`). |
+| 🐧 **Fedora / openSUSE / RHEL** | `Jenzo.Download.Manager-1.1.0-1.x86_64.rpm` | `sudo dnf install ./Jenzo*.rpm` |
+| 🍎 **macOS 11+ Apple Silicon (M1–M4)** | `Jenzo.Download.Manager_1.1.0_aarch64.dmg` | Drag to *Applications*. The browser extension is inside the DMG. |
+| 🍎 **macOS 11+ Intel** | `Jenzo.Download.Manager_1.1.0_x64.dmg` | Same as above, for Intel Macs. |
 | 🌐 **Chromium extension** | `jenzo-chromium.zip` | Chrome, Edge, Brave, Opera, Vivaldi, Chromium (Manifest V3). |
 | 🦊 **Firefox extension** | `jenzo-firefox.zip` | Firefox & Zen Browser. |
 | 📋 **Supply-Chain SBOM & Provenance** | `jenzo-sbom.cdx.json` + `jenzo-sbom-<platform>.cdx.json` | Repo-wide & per-platform CycloneDX JSON SBOMs + SLSA build provenance (`gh attestation verify`) + `SHA256SUMS.txt`. |
@@ -365,7 +386,9 @@ Installers are written to `target/release/bundle/` (or `../build/target/...` wit
 On Windows, `pwsh scripts/make-portable.ps1` packs the portable ZIP. See [BUILD.md](BUILD.md) for details.
 
 ### Automated Releases (GitHub Actions)
-Pushing a tag such as `v1.0.3` runs [`release.yml`](.github/workflows/release.yml), which builds Windows, Linux,
+Branches matching `build/v*` run unsigned package builds without publishing a release. After an official release, synchronize the packaging manifests using `node scripts/update-packaging.mjs --tag v1.1.0` and the published checksums.
+
+Pushing a tag such as `v1.1.0` runs [`release.yml`](.github/workflows/release.yml), which builds Windows, Linux,
 macOS (Apple Silicon + Intel) and both extensions, then uploads everything with checksums to the release.
 A single platform can be rebuilt from **Actions → Release builds → Run workflow**.
 

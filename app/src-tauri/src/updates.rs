@@ -315,7 +315,7 @@ pub async fn install_update(app: AppHandle) -> CmdResult<()> {
 }
 
 /// Windows: the installer replaces the running app and exits it, so everything is saved
-/// first (and the app restarts itself if the installer can't be started). macOS/Linux: the
+/// first, keeping services alive until installer launch succeeds. macOS/Linux: the
 /// bundle is replaced in place first, so a failure leaves the app fully working.
 async fn install_and_restart(
     app: &AppHandle,
@@ -324,10 +324,20 @@ async fn install_and_restart(
 ) -> CmdResult<()> {
     #[cfg(windows)]
     {
-        shutdown_for_restart(app).await;
+        let core = app.try_state::<Core>();
+        if let Some(c) = &core {
+            c.prepare_restart().await.map_err(|e| e.to_string())?;
+        }
+        crate::QUITTING.store(true, Ordering::SeqCst);
         tracing::info!("installing update {}", update.version);
         if let Err(e) = update.install(bytes) {
-            tracing::error!("installing the update failed: {e}");
+            crate::QUITTING.store(false, Ordering::SeqCst);
+            if let Some(c) = core
+                && let Err(err) = c.cancel_restart()
+            {
+                tracing::error!("Cancelling restart: {err}");
+            }
+            return Err(format!("Install failed: {e}"));
         }
         app.restart();
     }
@@ -343,6 +353,7 @@ async fn install_and_restart(
 }
 
 /// Checkpoint every download and remember what was running, so it continues after the restart.
+#[cfg(not(windows))]
 async fn shutdown_for_restart(app: &AppHandle) {
     crate::QUITTING.store(true, Ordering::SeqCst);
     if let Some(core) = app.try_state::<Core>() {
